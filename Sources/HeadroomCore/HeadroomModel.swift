@@ -14,10 +14,21 @@ public enum PanelLifecycleEvent: Equatable, Sendable {
     case closed
 }
 
+public struct ManagedSubscription: Identifiable, Equatable, Sendable {
+    public let id: String
+    public let name: String
+    public let vendor: VendorKind
+    public let subtitle: String
+    public let isCustom: Bool
+    public let isEnabled: Bool
+}
+
 @MainActor
 @Observable
 public final class HeadroomModel {
     public private(set) var snapshot: HeadroomSnapshot = .empty
+    public private(set) var config: HeadroomConfig = .default
+    public private(set) var allReadings: [SeatReading] = []
     public private(set) var isOpen = false
     public private(set) var isRefreshing = false
     public private(set) var focusedSeatID: String?
@@ -47,6 +58,7 @@ public final class HeadroomModel {
         self.environment = environment
         self.store = store
         self.preferences = store.load()
+        self.config = environment.loadConfig()
     }
 
     public var configFileURL: URL {
@@ -65,6 +77,41 @@ public final class HeadroomModel {
         }
     }
 
+    /// Unified list of discovered + custom + disabled subscriptions for the Settings manager.
+    public var managedSubscriptions: [ManagedSubscription] {
+        let customIDs = Set(config.subscriptions.map(\.id))
+        var byID: [String: ManagedSubscription] = [:]
+
+        for reading in allReadings {
+            byID[reading.id] = ManagedSubscription(
+                id: reading.id,
+                name: config.seats[reading.id]?.label ?? reading.name,
+                vendor: reading.vendor,
+                subtitle: config.seats[reading.id]?.subtitle ?? reading.subtitle,
+                isCustom: customIDs.contains(reading.id),
+                isEnabled: !config.isDisabled(reading.id)
+            )
+        }
+
+        for sub in config.subscriptions where byID[sub.id] == nil {
+            byID[sub.id] = ManagedSubscription(
+                id: sub.id,
+                name: sub.label ?? sub.id,
+                vendor: sub.vendor,
+                subtitle: sub.subtitle ?? sub.vendor.displayName,
+                isCustom: true,
+                isEnabled: !config.isDisabled(sub.id)
+            )
+        }
+
+        return byID.values.sorted { a, b in
+            if a.vendor.sortOrder != b.vendor.sortOrder {
+                return a.vendor.sortOrder < b.vendor.sortOrder
+            }
+            return a.id.localizedStandardCompare(b.id) == .orderedAscending
+        }
+    }
+
     public var subtitleLine: String {
         if let best = snapshot.bestSeat {
             switch best.score {
@@ -77,7 +124,7 @@ public final class HeadroomModel {
             }
         }
         if snapshot.seats.isEmpty {
-            return isRefreshing ? "Reading local subscription caches…" : "No local subscriptions detected"
+            return isRefreshing ? "Reading local subscription caches…" : "No active subscriptions"
         }
         return "All seats throttled or reserved"
     }
@@ -112,12 +159,14 @@ public final class HeadroomModel {
         let task = Task { [weak self] in
             let readings = await env.collect(forceLive: forceLive)
             guard !Task.isCancelled else { return }
-            let config = env.loadConfig()
-            let next = HeadroomScorer.score(readings: readings, config: config, now: env.now())
+            let cfg = env.loadConfig()
+            let next = HeadroomScorer.score(readings: readings, config: cfg, now: env.now())
             await MainActor.run {
                 guard let self else { return }
                 let oldCount = self.snapshot.seats.count
                 let oldGroups = self.vendorGroups.count
+                self.config = cfg
+                self.allReadings = readings
                 self.snapshot = next
                 self.isRefreshing = false
                 if self.isOpen && (next.seats.count != oldCount || self.vendorGroups.count != oldGroups) {
@@ -128,6 +177,43 @@ public final class HeadroomModel {
         refreshTask = task
         return task
     }
+
+    // MARK: - Subscription Config Mutations
+
+    public func setAutoDiscover(_ enabled: Bool) {
+        config.autoDiscover = enabled
+        persistConfigAndRescore(shouldRefresh: true)
+    }
+
+    public func setSubscriptionEnabled(_ id: String, enabled: Bool) {
+        config.setSeatEnabled(id, enabled: enabled)
+        persistConfigAndRescore(shouldRefresh: enabled)
+    }
+
+    public func addSubscription(_ entry: SubscriptionEntry) {
+        config.addSubscription(entry)
+        persistConfigAndRescore(shouldRefresh: true)
+    }
+
+    public func removeSubscription(id: String) {
+        config.removeSubscription(id: id)
+        persistConfigAndRescore(shouldRefresh: true)
+    }
+
+    private func persistConfigAndRescore(shouldRefresh: Bool) {
+        try? environment.saveConfig(config)
+        let oldCount = snapshot.seats.count
+        let oldGroups = vendorGroups.count
+        snapshot = HeadroomScorer.score(readings: allReadings, config: config, now: environment.now())
+        if isOpen && (snapshot.seats.count != oldCount || vendorGroups.count != oldGroups) {
+            onPanelEvent?(.sizeChanged)
+        }
+        if shouldRefresh {
+            refresh(forceLive: false)
+        }
+    }
+
+    // MARK: - Copy & Keyboard
 
     public func copySeatCommand(_ seat: ScoredSeat) {
         onCopyCommand?(seat.reading.command)

@@ -40,12 +40,28 @@ Headroom scores each subscription by how much of its 7-day window will go unused
 | **Click or press Return to copy** | Clicking any row (or pressing `⌘C` for the top pick) copies that seat's launch command to the clipboard. |
 | **Keyboard** | `↑` / `↓` move between seats, `Return` copies the focused seat, `⌘C` copies the best seat, `⌘R` refreshes live, `Esc` closes. |
 
-## Policy config (optional)
+## Config: subscriptions and policy (optional)
 
-Headroom works with zero configuration. To add reserve floors, weights, drain-before rules, or vendor preferences, create `~/.config/headroom/config.json` (or click **Settings → Policy Config…**):
+Headroom auto-discovers `~/.claude*`, `~/.codex`, and `agy`/`~/.agy-*` out of the box. You can add, hide, or remove subscriptions right inside **Settings → Subscriptions**, or edit `~/.config/headroom/config.json` directly:
 
 ```json
 {
+  "autoDiscover": true,
+  "disabled": ["agy-claude"],
+  "subscriptions": [
+    {
+      "id": "claude-work",
+      "vendor": "claude",
+      "configDir": "~/.claude-work",
+      "subtitle": "Work"
+    },
+    {
+      "id": "codex-work",
+      "vendor": "codex",
+      "configDir": "~/.codex-work",
+      "subtitle": "Work Pro"
+    }
+  ],
   "dailyPacePct": 14,
   "floorPct": 5,
   "staleAfterSeconds": 600,
@@ -66,6 +82,9 @@ Headroom works with zero configuration. To add reserve floors, weights, drain-be
 }
 ```
 
+- `autoDiscover`: set to `false` to track only the explicit `subscriptions` list.
+- `disabled`: seat IDs to hide and skip live CLI refreshes for.
+- `subscriptions`: add custom Claude (`CLAUDE_CONFIG_DIR`), Codex (`CODEX_HOME`), or Antigravity profiles (optional `label`, `subtitle`, `configDir`, `binary`, `command`, `enabled`).
 - `weeklyReservePct`: keeps at least that much of a seat's 7-day window open (useful for shared team accounts) and scores only the spendable slice above it.
 - `deferWhileUsable`: holds a seat back while another seat still has headroom.
 - `weight`: scales a seat's score (e.g. `0.5` for a shared plan).

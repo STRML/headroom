@@ -11,8 +11,8 @@ public enum HeadroomScorer {
     ) -> HeadroomSnapshot {
         // Apply visibility and label/subtitle/command overrides from config.
         let visibleReadings: [SeatReading] = readings.compactMap { reading in
+            if config.isDisabled(reading.id) { return nil }
             let policy = config.seats[reading.id]
-            if policy?.hidden == true { return nil }
             var copy = reading
             if let label = policy?.label, !label.isEmpty { copy.name = label }
             if let subtitle = policy?.subtitle, !subtitle.isEmpty { copy.subtitle = subtitle }

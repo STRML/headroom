@@ -15,7 +15,7 @@ enum Metrics {
     static let statusItemGap: CGFloat = 4
     static let screenMargin: CGFloat = 8
     static let cornerRadius: CGFloat = 12
-    static let settingsMinHeight: CGFloat = 286
+    static let settingsMinHeight: CGFloat = 336
 
     static var chromeHeight: CGFloat {
         headerHeight + footerHeight + 2 * separatorHeight
