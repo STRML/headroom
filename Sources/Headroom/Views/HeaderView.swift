@@ -111,12 +111,13 @@ private struct RefreshButton: View {
             model.refresh(forceLive: true)
         } label: {
             ZStack {
-                Image(systemName: "arrow.clockwise")
-                    .font(.system(size: 12.5, weight: .medium))
-                    .opacity(model.isRefreshing ? 0 : 1)
-                ProgressView()
-                    .controlSize(.small)
-                    .opacity(model.isRefreshing ? 1 : 0)
+                if model.isRefreshing {
+                    ProgressView()
+                        .controlSize(.small)
+                } else {
+                    Image(systemName: "arrow.clockwise")
+                        .font(.system(size: 12.5, weight: .medium))
+                }
             }
             .frame(width: 24, height: 24)
         }

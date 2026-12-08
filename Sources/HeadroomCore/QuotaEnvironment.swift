@@ -355,6 +355,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                             binaryOverride: binary,
                             commandOverride: command,
                             staleAfter: config.staleAfterSeconds,
+                            disabled: disabled,
                             forceLive: forceLive && !disabled,
                             allowLive: self.allowLiveCLI && !disabled,
                             now: currentNow
@@ -369,6 +370,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                             binaryOverride: binary,
                             commandOverride: command,
                             staleAfter: config.staleAfterSeconds,
+                            disabled: disabled,
                             forceLive: forceLive && !disabled,
                             allowLive: self.allowLiveCLI && !disabled,
                             now: currentNow
@@ -377,6 +379,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                         }
                         return []
                     case let .agy(prefix, binaryPath, cacheURL, isolated, label, subtitle, command, disabled):
+                        let allPoolsDisabled = disabled && config.isDisabled("\(prefix)-claude")
                         return self.collectAgyProfile(
                             prefix: prefix,
                             binaryPath: binaryPath,
@@ -385,8 +388,10 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                             label: label,
                             subtitle: subtitle,
                             commandOverride: command,
-                            forceLive: forceLive && !disabled,
-                            allowLive: self.allowLiveCLI && !disabled,
+                            staleAfter: config.staleAfterSeconds,
+                            disabled: allPoolsDisabled,
+                            forceLive: forceLive && !allPoolsDisabled,
+                            allowLive: self.allowLiveCLI && !allPoolsDisabled,
                             now: currentNow
                         )
                     }
@@ -610,10 +615,37 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         binaryOverride: String?,
         commandOverride: String?,
         staleAfter: TimeInterval,
+        disabled: Bool,
         forceLive: Bool,
         allowLive: Bool,
         now: TimeInterval
     ) -> SeatReading {
+        let resolvedSubtitle = subtitle ?? (seatID == "claude" ? "Personal" : seatID.replacingOccurrences(of: "claude-", with: "").capitalized)
+        let displayName = (label?.isEmpty == false) ? label! : seatID
+        let defaultCmd: String
+        if let commandOverride, !commandOverride.isEmpty {
+            defaultCmd = commandOverride
+        } else if dirURL.standardizedFileURL == homeURL.appendingPathComponent(".claude").standardizedFileURL {
+            defaultCmd = "claude"
+        } else if findExecutable(named: seatID) != nil {
+            defaultCmd = seatID
+        } else {
+            let shortDir = dirURL.path.replacingOccurrences(of: homeURL.path, with: "~")
+            defaultCmd = "CLAUDE_CONFIG_DIR=\(shortDir) claude"
+        }
+
+        if disabled {
+            return SeatReading(
+                id: seatID,
+                vendor: .claude,
+                name: displayName,
+                subtitle: resolvedSubtitle,
+                windows: [],
+                ageSeconds: nil,
+                command: defaultCmd
+            )
+        }
+
         let cacheKey = dirURL.lastPathComponent
         let statusURL = statusCacheDir.appendingPathComponent("\(cacheKey).json")
         let liveURL = statusCacheDir.appendingPathComponent("\(cacheKey).live.json")
@@ -627,7 +659,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         }
 
         let needsLive = allowLive && (forceLive || (best == nil) || ((best?.age ?? .infinity) > staleAfter))
-        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 60
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
         if needsLive && !failedRecently {
             if let liveLimits = runClaudeLiveUsage(seatID: seatID, dirURL: dirURL, binaryOverride: binaryOverride, now: now) {
                 saveClaudeLiveJSON(liveLimits, to: liveURL)
@@ -636,21 +668,6 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                 touchFile(failedURL)
             }
         }
-
-        let defaultCmd: String
-        if let commandOverride, !commandOverride.isEmpty {
-            defaultCmd = commandOverride
-        } else if dirURL.standardizedFileURL == homeURL.appendingPathComponent(".claude").standardizedFileURL {
-            defaultCmd = "claude"
-        } else if findExecutable(named: seatID) != nil {
-            defaultCmd = seatID
-        } else {
-            let shortDir = dirURL.path.replacingOccurrences(of: homeURL.path, with: "~")
-            defaultCmd = "CLAUDE_CONFIG_DIR=\(shortDir) claude"
-        }
-
-        let resolvedSubtitle = subtitle ?? (seatID == "claude" ? "Personal" : seatID.replacingOccurrences(of: "claude-", with: "").capitalized)
-        let displayName = (label?.isEmpty == false) ? label! : seatID
 
         guard let best else {
             return SeatReading(
@@ -743,10 +760,34 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         binaryOverride: String?,
         commandOverride: String?,
         staleAfter: TimeInterval,
+        disabled: Bool,
         forceLive: Bool,
         allowLive: Bool,
         now: TimeInterval
     ) -> SeatReading? {
+        let displayName = (label?.isEmpty == false) ? label! : seatID
+        let defaultCmd: String
+        if let commandOverride, !commandOverride.isEmpty {
+            defaultCmd = commandOverride
+        } else if codexDir.standardizedFileURL == homeURL.appendingPathComponent(".codex").standardizedFileURL {
+            defaultCmd = "codex"
+        } else {
+            let shortDir = codexDir.path.replacingOccurrences(of: homeURL.path, with: "~")
+            defaultCmd = "CODEX_HOME=\(shortDir) codex"
+        }
+
+        if disabled {
+            return SeatReading(
+                id: seatID,
+                vendor: .codex,
+                name: displayName,
+                subtitle: subtitle ?? "Codex",
+                windows: [],
+                ageSeconds: nil,
+                command: defaultCmd
+            )
+        }
+
         let codexBin = binaryOverride ?? findExecutable(named: "codex")
         let failedURL = URL(fileURLWithPath: cacheURL.path + ".failed")
 
@@ -764,7 +805,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
 
         let latestAge = readings.last.map { max(0, now - $0.timestamp) } ?? .infinity
         let needsLive = allowLive && (forceLive || readings.isEmpty || latestAge > staleAfter)
-        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 60
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
         if needsLive && !failedRecently, let bin = codexBin {
             let isDefault = codexDir.standardizedFileURL == homeURL.appendingPathComponent(".codex").standardizedFileURL
             if let live = runCodexAppServer(binary: bin, codexHome: isDefault ? nil : codexDir.path, now: now) {
@@ -773,17 +814,6 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
             } else {
                 touchFile(failedURL)
             }
-        }
-
-        let displayName = (label?.isEmpty == false) ? label! : seatID
-        let defaultCmd: String
-        if let commandOverride, !commandOverride.isEmpty {
-            defaultCmd = commandOverride
-        } else if codexDir.standardizedFileURL == homeURL.appendingPathComponent(".codex").standardizedFileURL {
-            defaultCmd = "codex"
-        } else {
-            let shortDir = codexDir.path.replacingOccurrences(of: homeURL.path, with: "~")
-            defaultCmd = "CODEX_HOME=\(shortDir) codex"
         }
 
         guard let latest = readings.last else {
@@ -934,17 +964,34 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         label: String?,
         subtitle: String?,
         commandOverride: String?,
+        staleAfter: TimeInterval,
+        disabled: Bool,
         forceLive: Bool,
         allowLive: Bool,
         now: TimeInterval
     ) -> [SeatReading] {
-        let cacheTTL: TimeInterval = 300.0
+        let cmd = (commandOverride?.isEmpty == false) ? commandOverride! : prefix
+        if disabled {
+            return [SeatReading(
+                id: prefix,
+                vendor: .antigravity,
+                name: (label?.isEmpty == false) ? label! : prefix,
+                subtitle: subtitle ?? "Gemini",
+                windows: [],
+                ageSeconds: nil,
+                command: cmd
+            )]
+        }
+
+        let cacheTTL: TimeInterval = max(60.0, staleAfter)
+        let failedURL = URL(fileURLWithPath: cacheURL.path + ".failed")
         var tsv: String?
         var age = fileAge(cacheURL, now: now)
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
 
         if !forceLive, age < cacheTTL, let cached = try? String(contentsOf: cacheURL, encoding: .utf8), cached.contains("Remaining") {
             tsv = cached
-        } else if allowLive, let bin = binaryPath {
+        } else if allowLive, !failedRecently, let bin = binaryPath {
             var env = standardEnvironment()
             env["HOME"] = homeURL.path
             if !isolated {
@@ -963,14 +1010,16 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                 if let data = live.data(using: .utf8) {
                     atomicWrite(data, to: cacheURL)
                 }
-            } else if let stale = try? String(contentsOf: cacheURL, encoding: .utf8), stale.contains("Remaining") {
-                tsv = stale
+            } else {
+                touchFile(failedURL)
+                if let stale = try? String(contentsOf: cacheURL, encoding: .utf8), stale.contains("Remaining") {
+                    tsv = stale
+                }
             }
         } else if let stale = try? String(contentsOf: cacheURL, encoding: .utf8), stale.contains("Remaining") {
             tsv = stale
         }
 
-        let cmd = (commandOverride?.isEmpty == false) ? commandOverride! : prefix
         guard let tsv else {
             return [SeatReading(
                 id: prefix,
