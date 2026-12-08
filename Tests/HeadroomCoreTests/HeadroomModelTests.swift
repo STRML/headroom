@@ -21,6 +21,8 @@ struct HeadroomModelTests {
         await model.refresh(forceLive: false).value
         #expect(model.snapshot.seats.count == 6)
         #expect(model.snapshot.bestSeat?.id == "agy")
+        // Demo agy: 55% free - 14 * (83/24) = +6.58% raw (+15 pref -> +21.58 effective)
+        #expect(model.subtitleLine == "Spend agy next · ~7% unused at reset (+15 pref)")
 
         #expect(model.handleKey(.down) == true)
         #expect(model.focusedSeatID == model.vendorGroups.first?.seats.first?.id)

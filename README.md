@@ -10,7 +10,7 @@
 ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=for-the-badge&logo=swift&logoColor=white)
 ![Zero Dependencies](https://img.shields.io/badge/deps-0-2ea44f?style=for-the-badge)
 
-<img src="docs/screenshot.png" width="580" alt="Headroom compact matrix panel with ring gauges and colored menu bar rings">
+<img src="docs/screenshot.png" width="580" alt="Headroom compact matrix panel with ring gauges, colored menu bar rings, and inline model speed telemetry">
 
 </div>
 
@@ -37,8 +37,19 @@ Headroom scores each subscription by how much of its 7-day window will go unused
 | **Always-on menu bar modes** | Pick **Vendor Rings** (default, ~44 pt), **2x2 Micro Rings** (16 pt single-icon footprint), **Single Concentric** (Wi-Fi width), or **Ring + Best %**, in semantic colors (green/blue/amber/red) or macOS monochrome template. |
 | **Multi-account discovery** | Auto-discovers `~/.claude` and `~/.claude-*` profiles, `~/.codex`, and `agy` / `~/.agy-*` profiles. |
 | **Zero Keychain prompts** | Reads passive local caches first (`~/.cache/claude/statusline/*.json`, `~/.codex/sessions/**/*.jsonl`, `~/.cache/claude/agy*-quota.tsv`) and falls back to zero-token CLI reads (`claude -p /usage`, `codex app-server`, `agy -p /quota`) when stale or on `⌘R`. |
+| **Model speed (optional)** | When [`search-sessions`](https://github.com/STRML/search-sessions) is installed, shows per-model decode rate (`t/s`), `vs prev` delta, TTFT, and 14-day sparklines below the quota matrix. Expands to all models with sorting and per-day drill-downs on click. |
 | **Click or press Return to copy** | Clicking any row (or pressing `⌘C` for the top pick) copies that seat's launch command to the clipboard. |
 | **Keyboard** | `↑` / `↓` move between seats, `Return` copies the focused seat, `⌘C` copies the best seat, `⌘R` refreshes live, `Esc` closes. |
+
+## Model speed (optional, via `search-sessions`)
+
+If [`search-sessions`](https://github.com/STRML/search-sessions) is in `~/.cargo/bin`, `~/.local/bin`, `/opt/homebrew/bin`, or `/usr/local/bin`, Headroom adds a **Model Speed** section under the quota matrix. When `search-sessions` is not installed (or has no speed samples), nothing changes.
+
+| Behavior | Detail |
+|---|---|
+| Default view | Picks the top 6 models by step count and orders them fastest-first so low-sample outliers do not crowd out your daily drivers. |
+| Expand & drill-down | Click `All N ▾` to see every model sorted by `Speed`, `Steps`, `Model`, or `TTFT`. Click any row for its last 7 active days (`R²` / `exact`, E2E ≥2k, TTFT, steps) and context-length TTFT buckets. |
+| Refresh cadence | Paints cached telemetry via `search-sessions speed --no-sync --json` (~100 ms), then runs an incremental scan in the background on a 5-minute TTL (or on `⌘R`) without blocking quota reads. |
 
 ## Config: subscriptions and policy (optional)
 

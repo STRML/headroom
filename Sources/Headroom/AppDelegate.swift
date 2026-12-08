@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let screenshotPath = options.screenshotPath {
             Task {
                 await model.refresh(forceLive: false).value
+                await model.refreshSpeed(forceSync: false).value
                 try? await Task.sleep(for: .milliseconds(250))
                 if let img = controller.snapshotPanelImage(darkMode: true),
                    let tiff = img.tiffRepresentation,

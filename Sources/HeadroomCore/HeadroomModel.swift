@@ -26,14 +26,37 @@ public struct ManagedSubscription: Identifiable, Equatable, Sendable {
 @MainActor
 @Observable
 public final class HeadroomModel {
+    public static let collapsedSpeedLimit = 6
+
     public private(set) var snapshot: HeadroomSnapshot = .empty
+    public private(set) var speedSnapshot: SpeedSnapshot?
     public private(set) var config: HeadroomConfig = .default
     public private(set) var allReadings: [SeatReading] = []
     public private(set) var isOpen = false
     public private(set) var isRefreshing = false
+    public private(set) var isRefreshingSpeed = false
     public private(set) var focusedSeatID: String?
     public private(set) var copiedBanner: String?
     public var showingSettings = false
+    public var speedExpanded = false {
+        didSet {
+            guard speedExpanded != oldValue else { return }
+            if !speedExpanded {
+                if let expandedID = expandedSpeedModelID,
+                   !visibleSpeedModels.contains(where: { $0.id == expandedID }) {
+                    expandedSpeedModelID = nil
+                }
+            }
+            if isOpen { onPanelEvent?(.sizeChanged) }
+        }
+    }
+    public var speedSortOrder: SpeedSortOrder = .decode
+    public var expandedSpeedModelID: String? {
+        didSet {
+            guard expandedSpeedModelID != oldValue else { return }
+            if isOpen { onPanelEvent?(.sizeChanged) }
+        }
+    }
     public var preferences: HeadroomPreferences {
         didSet {
             guard preferences != oldValue else { return }
@@ -48,8 +71,11 @@ public final class HeadroomModel {
     @ObservationIgnored private let environment: any QuotaEnvironment
     @ObservationIgnored private let store: any PreferencesStore
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private var speedTask: Task<Void, Never>?
     @ObservationIgnored private var backgroundTask: Task<Void, Never>?
     @ObservationIgnored private var bannerTask: Task<Void, Never>?
+    @ObservationIgnored private var lastSpeedSyncAt: TimeInterval = 0
+    @ObservationIgnored private let speedSyncTTL: TimeInterval = 300
 
     public init(
         environment: any QuotaEnvironment,
@@ -67,6 +93,33 @@ public final class HeadroomModel {
 
     public var now: TimeInterval {
         environment.now()
+    }
+
+    public var hasSpeedData: Bool {
+        speedSnapshot?.isAvailable == true
+    }
+
+    public var canExpandSpeed: Bool {
+        (speedSnapshot?.models.count ?? 0) > Self.collapsedSpeedLimit
+    }
+
+    public var visibleSpeedModels: [ModelSpeedSummary] {
+        guard let speedSnapshot else { return [] }
+        return speedExpanded
+            ? speedSnapshot.sortedModels(by: speedSortOrder)
+            : speedSnapshot.topModels(limit: Self.collapsedSpeedLimit)
+    }
+
+    public var expandedSpeedDailyRowCount: Int {
+        guard let id = expandedSpeedModelID,
+              let model = visibleSpeedModels.first(where: { $0.id == id }) else {
+            return 0
+        }
+        return min(model.daily.count, 7)
+    }
+
+    public func toggleSpeedModelDetail(_ id: String) {
+        expandedSpeedModelID = (expandedSpeedModelID == id) ? nil : id
     }
 
     /// Seat groups ordered by vendor for the Compact Matrix view.
@@ -115,10 +168,27 @@ public final class HeadroomModel {
     public var subtitleLine: String {
         if let best = snapshot.bestSeat {
             switch best.score {
-            case let .available(effective, _) where effective > 5:
-                return "Spend \(best.reading.name) next · ~\(Int(effective.rounded()))% would go unused at reset"
-            case .available:
-                return "Spend \(best.reading.name) next · most room available"
+            case let .available(effective, raw):
+                let rawRounded = Int(raw.rounded())
+                let hasPolicyShift = abs(effective - raw) >= 0.5 && !best.inlineNote.isEmpty
+                if hasPolicyShift {
+                    let paceText: String
+                    if rawRounded > 0 {
+                        paceText = "~\(rawRounded)% unused at reset"
+                    } else if rawRounded < 0 {
+                        paceText = "\(abs(rawRounded))% ahead of pace"
+                    } else {
+                        paceText = "right on pace"
+                    }
+                    return "Spend \(best.reading.name) next · \(paceText) (\(best.inlineNote))"
+                }
+                if rawRounded > 0 {
+                    return "Spend \(best.reading.name) next · ~\(rawRounded)% would go unused at reset"
+                }
+                if rawRounded < 0 {
+                    return "Spend \(best.reading.name) next · \(abs(rawRounded))% ahead of pace"
+                }
+                return "Spend \(best.reading.name) next · right on pace"
             default:
                 return "Spend \(best.reading.name) next"
             }
@@ -131,6 +201,7 @@ public final class HeadroomModel {
 
     public func start() {
         refresh(forceLive: false)
+        refreshSpeed(forceSync: false)
         rescheduleBackgroundTimer()
     }
 
@@ -141,18 +212,24 @@ public final class HeadroomModel {
         focusedSeatID = nil
         onPanelEvent?(.opened)
         refresh(forceLive: false)
+        refreshSpeed(forceSync: false)
     }
 
     public func close() {
         guard isOpen else { return }
         isOpen = false
         showingSettings = false
+        speedExpanded = false
+        expandedSpeedModelID = nil
         focusedSeatID = nil
         onPanelEvent?(.closed)
     }
 
     @discardableResult
     public func refresh(forceLive: Bool) -> Task<Void, Never> {
+        if forceLive {
+            refreshSpeed(forceSync: true)
+        }
         refreshTask?.cancel()
         isRefreshing = true
         let env = environment
@@ -175,6 +252,66 @@ public final class HeadroomModel {
             }
         }
         refreshTask = task
+        return task
+    }
+
+    @discardableResult
+    public func refreshSpeed(forceSync: Bool) -> Task<Void, Never> {
+        speedTask?.cancel()
+        guard environment.isSpeedToolAvailable() else {
+            let hadSpeed = hasSpeedData
+            speedSnapshot = nil
+            isRefreshingSpeed = false
+            if hadSpeed && isOpen {
+                onPanelEvent?(.sizeChanged)
+            }
+            return Task {}
+        }
+
+        isRefreshingSpeed = true
+        let env = environment
+        let hadSnapshot = speedSnapshot != nil
+        let lastSync = lastSpeedSyncAt
+        let ttl = speedSyncTTL
+
+        let task = Task { [weak self] in
+            if !forceSync && !hadSnapshot {
+                if let fast = await env.collectSpeed(allowSync: false), !Task.isCancelled {
+                    await MainActor.run {
+                        guard let self else { return }
+                        let oldVisible = self.visibleSpeedModels.count
+                        self.speedSnapshot = fast
+                        if self.isOpen && self.visibleSpeedModels.count != oldVisible {
+                            self.onPanelEvent?(.sizeChanged)
+                        }
+                    }
+                }
+            }
+
+            guard !Task.isCancelled else { return }
+            let needsSync = forceSync || (env.now() - lastSync >= ttl) || !hadSnapshot
+            if needsSync {
+                let synced = await env.collectSpeed(allowSync: true)
+                guard !Task.isCancelled else { return }
+                await MainActor.run {
+                    guard let self else { return }
+                    let oldVisible = self.visibleSpeedModels.count
+                    if let synced {
+                        self.speedSnapshot = synced
+                        self.lastSpeedSyncAt = env.now()
+                    }
+                    self.isRefreshingSpeed = false
+                    if self.isOpen && self.visibleSpeedModels.count != oldVisible {
+                        self.onPanelEvent?(.sizeChanged)
+                    }
+                }
+            } else {
+                await MainActor.run {
+                    self?.isRefreshingSpeed = false
+                }
+            }
+        }
+        speedTask = task
         return task
     }
 
@@ -285,6 +422,7 @@ public final class HeadroomModel {
                 try? await Task.sleep(for: .seconds(seconds))
                 guard !Task.isCancelled else { return }
                 self?.refresh(forceLive: false)
+                self?.refreshSpeed(forceSync: false)
             }
         }
     }

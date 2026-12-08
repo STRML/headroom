@@ -109,6 +109,11 @@ public enum HeadroomScore: Equatable, Hashable, Sendable {
         return nil
     }
 
+    public var rawScore: Double? {
+        if case let .available(_, raw) = self { return raw }
+        return nil
+    }
+
     public var isReady: Bool {
         if case .available = self { return true }
         return false
@@ -123,9 +128,9 @@ public enum HeadroomScore: Equatable, Hashable, Sendable {
 
     public var badgeText: String {
         switch self {
-        case let .available(effective, _):
-            let rounded = Int(effective.rounded())
-            return rounded >= 0 ? "+\(rounded)%" : "\(rounded)%"
+        case let .available(_, raw):
+            let rounded = Int(raw.rounded())
+            return rounded > 0 ? "+\(rounded)%" : "\(rounded)%"
         case let .throttled(reason):
             if reason.localizedCaseInsensitiveContains("reserve") { return "reserve" }
             if reason.localizedCaseInsensitiveContains("credits") { return "no credits" }
@@ -192,13 +197,22 @@ public struct ScoredSeat: Identifiable, Equatable, Hashable, Sendable {
     public let score: HeadroomScore
     public let rankTier: Int
     public let isBest: Bool
+    public let inlineNote: String
     public let detailNote: String
 
-    public init(reading: SeatReading, score: HeadroomScore, rankTier: Int, isBest: Bool, detailNote: String = "") {
+    public init(
+        reading: SeatReading,
+        score: HeadroomScore,
+        rankTier: Int,
+        isBest: Bool,
+        inlineNote: String = "",
+        detailNote: String = ""
+    ) {
         self.reading = reading
         self.score = score
         self.rankTier = rankTier
         self.isBest = isBest
+        self.inlineNote = inlineNote
         self.detailNote = detailNote
     }
 }

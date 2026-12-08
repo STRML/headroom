@@ -9,38 +9,45 @@ struct MatrixView: View {
     private static let colScoreWidth: CGFloat = 72
 
     var body: some View {
-        VStack(spacing: 0) {
-            columnHeader
-            if model.snapshot.seats.isEmpty {
+        if model.snapshot.seats.isEmpty && !model.hasSpeedData {
+            VStack(spacing: 0) {
+                columnHeader
                 emptyState
-            } else {
-                ScrollView {
-                    VStack(spacing: 0) {
-                        ForEach(Array(model.vendorGroups.enumerated()), id: \.element.vendor) { index, group in
-                            if index > 0 {
-                                Rectangle()
-                                    .fill(Color.primary.opacity(0.07))
-                                    .frame(height: 1)
-                                    .padding(.horizontal, 14)
-                                    .padding(.vertical, 4)
-                            }
-                            VStack(spacing: Metrics.rowSpacing) {
-                                ForEach(group.seats) { seat in
-                                    SeatRowView(
-                                        seat: seat,
-                                        now: model.now,
-                                        isFocused: model.focusedSeatID == seat.id,
-                                        col5hWidth: Self.col5hWidth,
-                                        col7dWidth: Self.col7dWidth,
-                                        colScoreWidth: Self.colScoreWidth
-                                    ) {
-                                        model.copySeatCommand(seat)
+            }
+        } else {
+            ScrollView {
+                VStack(spacing: 0) {
+                    if !model.snapshot.seats.isEmpty {
+                        columnHeader
+                        VStack(spacing: 0) {
+                            ForEach(Array(model.vendorGroups.enumerated()), id: \.element.vendor) { index, group in
+                                if index > 0 {
+                                    Rectangle()
+                                        .fill(Color.primary.opacity(0.07))
+                                        .frame(height: 1)
+                                        .padding(.horizontal, 14)
+                                        .padding(.vertical, 4)
+                                }
+                                VStack(spacing: Metrics.rowSpacing) {
+                                    ForEach(group.seats) { seat in
+                                        SeatRowView(
+                                            seat: seat,
+                                            now: model.now,
+                                            isFocused: model.focusedSeatID == seat.id,
+                                            col5hWidth: Self.col5hWidth,
+                                            col7dWidth: Self.col7dWidth,
+                                            colScoreWidth: Self.colScoreWidth
+                                        ) {
+                                            model.copySeatCommand(seat)
+                                        }
                                     }
                                 }
                             }
                         }
+                        .padding(.vertical, Metrics.bodyVerticalPadding)
                     }
-                    .padding(.vertical, Metrics.bodyVerticalPadding)
+
+                    SpeedSectionView(model: model)
                 }
             }
         }
@@ -56,6 +63,7 @@ struct MatrixView: View {
                 .frame(width: Self.col7dWidth, alignment: .leading)
             Text("HEADROOM")
                 .frame(width: Self.colScoreWidth, alignment: .trailing)
+                .help("Projected 7-day % unused at reset at \(Int(model.config.dailyPacePct.rounded()))%/day (★ includes preference/weight)")
         }
         .font(.system(size: 9.5, weight: .semibold))
         .foregroundStyle(.tertiary)
@@ -91,10 +99,14 @@ private struct SeatRowView: View {
     @State private var hovering = false
 
     private var subtitleText: String {
-        if let extra = seat.reading.extraLabel, !extra.isEmpty {
-            return "\(seat.reading.subtitle) · \(extra)"
+        var parts = [seat.reading.subtitle]
+        if !seat.inlineNote.isEmpty {
+            parts.append(seat.inlineNote)
         }
-        return seat.reading.subtitle
+        if let extra = seat.reading.extraLabel, !extra.isEmpty {
+            parts.append(extra)
+        }
+        return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
     var body: some View {
@@ -161,8 +173,9 @@ private struct SeatRowView: View {
     }
 
     private var tooltipText: String {
-        var parts = ["Click to copy: \(seat.reading.command)"]
+        var parts: [String] = []
         if !seat.detailNote.isEmpty { parts.append(seat.detailNote) }
+        parts.append("Click to copy: \(seat.reading.command)")
         return parts.joined(separator: " · ")
     }
 
@@ -192,10 +205,10 @@ private struct ScorePill: View {
             return (Color(red: 0.32, green: 0.90, blue: 0.60), Color(red: 0.23, green: 0.82, blue: 0.52).opacity(0.18))
         }
         switch score {
-        case let .available(effective, _):
-            if effective >= 1 {
+        case let .available(_, raw):
+            if raw >= 1 {
                 return (Color(red: 0.55, green: 0.78, blue: 1.0), Color(red: 0.28, green: 0.62, blue: 1.0).opacity(0.15))
-            } else if effective <= -1 {
+            } else if raw <= -1 {
                 return (Color(red: 1.0, green: 0.60, blue: 0.48), Color(red: 1.0, green: 0.38, blue: 0.35).opacity(0.15))
             }
             return (.secondary, Color.primary.opacity(0.08))

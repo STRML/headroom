@@ -31,7 +31,8 @@ public enum HeadroomScorer {
             let reading: SeatReading
             let score: HeadroomScore
             let tier: Int
-            let note: String
+            let inlineNote: String
+            let detailNote: String
         }
 
         var items: [Intermediate] = []
@@ -43,11 +44,19 @@ public enum HeadroomScorer {
             if let targetId = policy?.deferWhileUsable,
                let targetScore = rawScores[targetId],
                targetScore.isReady {
+                let reason = "deferred while \(targetId) is usable"
+                let detail: String
+                if case let .available(_, rawVal) = raw {
+                    detail = "Deferred while \(targetId) is usable (\(projectionSummary(raw: rawVal, reservePct: nil)))"
+                } else {
+                    detail = "Deferred while \(targetId) is usable"
+                }
                 items.append(Intermediate(
                     reading: reading,
-                    score: .deferred(reason: "deferred until \(targetId) completes"),
+                    score: .deferred(reason: reason),
                     tier: tier,
-                    note: "deferred until \(targetId) completes"
+                    inlineNote: "waits for \(targetId)",
+                    detailNote: detail
                 ))
                 continue
             }
@@ -63,28 +72,53 @@ public enum HeadroomScorer {
                 }
                 let vendorBonus = reading.isAuxiliaryPool ? 0.0 : (config.vendorBonus[reading.vendor.rawValue] ?? 0.0)
                 let seatBonus = policy?.bonus ?? 0.0
-                let effective = weighted + vendorBonus + seatBonus
-                var notes: [String] = []
-                if weight != 1.0 { notes.append("\(Int((weight * 100).rounded()))% weight") }
-                if let reserve = policy?.weeklyReservePct, reserve > config.floorPct {
-                    notes.append(">=\(Int(reserve.rounded()))% weekly reserve")
+                let totalBonus = vendorBonus + seatBonus
+                let effective = weighted + totalBonus
+
+                let reservePct: Int? = {
+                    guard let reserve = policy?.weeklyReservePct, reserve > config.floorPct else { return nil }
+                    return Int(reserve.rounded())
+                }()
+
+                var inlineParts: [String] = []
+                if let reservePct, !reading.subtitle.localizedCaseInsensitiveContains("res") {
+                    inlineParts.append("\(reservePct)% res")
                 }
-                if vendorBonus + seatBonus != 0 {
-                    let b = Int((vendorBonus + seatBonus).rounded())
-                    notes.append(b > 0 ? "+\(b) preference" : "\(b) preference")
+                if weight != 1.0 {
+                    inlineParts.append("\(formatWeight(weight))×")
                 }
+                if totalBonus != 0 {
+                    let b = Int(totalBonus.rounded())
+                    inlineParts.append(b > 0 ? "+\(b) pref" : "\(b) pref")
+                }
+
+                var detailParts: [String] = [projectionSummary(raw: rawVal, reservePct: reservePct)]
+                var modifierParts: [String] = []
+                if weight != 1.0 { modifierParts.append("\(formatWeight(weight))× weight") }
+                if totalBonus != 0 {
+                    let b = Int(totalBonus.rounded())
+                    modifierParts.append(b > 0 ? "+\(b) preference" : "\(b) preference")
+                }
+                if !modifierParts.isEmpty {
+                    detailParts.append("\(modifierParts.joined(separator: ", ")) (rank \(formatSigned(effective)))")
+                }
+                if reading.isAuxiliaryPool {
+                    detailParts.append("auxiliary pool")
+                }
+
                 items.append(Intermediate(
                     reading: reading,
                     score: .available(effective: effective, raw: rawVal),
                     tier: tier,
-                    note: notes.joined(separator: ", ")
+                    inlineNote: inlineParts.joined(separator: " · "),
+                    detailNote: detailParts.joined(separator: " · ")
                 ))
             case let .throttled(reason):
-                items.append(Intermediate(reading: reading, score: .throttled(reason: reason), tier: tier, note: reason))
+                items.append(Intermediate(reading: reading, score: .throttled(reason: reason), tier: tier, inlineNote: "", detailNote: reason))
             case let .deferred(reason):
-                items.append(Intermediate(reading: reading, score: .deferred(reason: reason), tier: tier, note: reason))
+                items.append(Intermediate(reading: reading, score: .deferred(reason: reason), tier: tier, inlineNote: "", detailNote: reason))
             case let .unknown(reason):
-                items.append(Intermediate(reading: reading, score: .unknown(reason: reason), tier: tier, note: reason))
+                items.append(Intermediate(reading: reading, score: .unknown(reason: reason), tier: tier, inlineNote: "", detailNote: reason))
             }
         }
 
@@ -94,9 +128,7 @@ public enum HeadroomScorer {
         let bestId = usablePool.max { lhs, rhs in
             let ls = lhs.score.numericScore ?? -.infinity
             let rs = rhs.score.numericScore ?? -.infinity
-            let lKey = ls - Double(2 * lhs.tier)
-            let rKey = rs - Double(2 * rhs.tier)
-            if lKey != rKey { return lKey < rKey }
+            if abs(ls - rs) > 1e-9 { return ls < rs }
             if lhs.tier != rhs.tier { return lhs.tier > rhs.tier }
             return lhs.reading.id > rhs.reading.id
         }?.reading.id
@@ -115,7 +147,8 @@ public enum HeadroomScorer {
                 score: item.score,
                 rankTier: item.tier,
                 isBest: item.reading.id == bestId,
-                detailNote: item.note
+                inlineNote: item.inlineNote,
+                detailNote: item.detailNote
             )
         }
         return HeadroomSnapshot(seats: scored, collectedAt: now)
@@ -169,5 +202,33 @@ public enum HeadroomScorer {
         case .codex: 1
         case .claude: 2
         }
+    }
+
+    private static func projectionSummary(raw: Double, reservePct: Int?) -> String {
+        let rounded = Int(raw.rounded())
+        let scope = reservePct.map { " above \($0)% reserve" } ?? ""
+        if rounded > 0 {
+            return "Projected +\(rounded)% unused\(scope) at reset"
+        }
+        if rounded < 0 {
+            return "Projected \(abs(rounded))% ahead of pace\(scope)"
+        }
+        return "On pace\(scope)"
+    }
+
+    private static func formatWeight(_ weight: Double) -> String {
+        let rounded = (weight * 100).rounded() / 100
+        if rounded == rounded.rounded() {
+            return "\(Int(rounded))"
+        }
+        if (rounded * 10).rounded() == rounded * 10 {
+            return String(format: "%.1f", rounded)
+        }
+        return String(format: "%.2f", rounded)
+    }
+
+    private static func formatSigned(_ value: Double) -> String {
+        let rounded = Int(value.rounded())
+        return rounded > 0 ? "+\(rounded)" : "\(rounded)"
     }
 }

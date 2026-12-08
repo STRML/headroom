@@ -145,10 +145,17 @@ final class StatusItemController: NSObject {
 
     private func desiredHeight(on screen: NSScreen?) -> CGFloat {
         let visible = (screen ?? NSScreen.main)?.visibleFrame.height ?? 900
+        let speedRows = model.visibleSpeedModels
+        let expandedHasContext = model.expandedSpeedModelID.flatMap { id in
+            speedRows.first(where: { $0.id == id })
+        }?.contextTtft.isEmpty == false
         return Metrics.panelHeight(
             seatCount: model.snapshot.seats.count,
             groupCount: model.vendorGroups.count,
             showingSettings: model.showingSettings,
+            speedRowCount: speedRows.count,
+            expandedSpeedDailyRows: model.expandedSpeedDailyRowCount,
+            expandedSpeedHasContext: expandedHasContext,
             maxHeight: visible * Metrics.maxHeightFraction
         )
     }
@@ -209,6 +216,10 @@ final class StatusItemController: NSObject {
     private func trackObservation() {
         withObservationTracking {
             _ = model.snapshot
+            _ = model.speedSnapshot
+            _ = model.speedExpanded
+            _ = model.speedSortOrder
+            _ = model.expandedSpeedModelID
             _ = model.preferences
             _ = model.showingSettings
         } onChange: { [weak self] in

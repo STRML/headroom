@@ -16,26 +16,85 @@ enum Metrics {
     static let screenMargin: CGFloat = 8
     static let cornerRadius: CGFloat = 12
     static let settingsMinHeight: CGFloat = 336
+    static let speedSectionHeaderHeight: CGFloat = 28
+    static let speedColumnHeaderHeight: CGFloat = 16
+    static let speedRowHeight: CGFloat = 26
+    static let speedRowSpacing: CGFloat = 2
+    static let speedDetailHeaderHeight: CGFloat = 20
+    static let speedDetailRowHeight: CGFloat = 17
+    static let speedDetailContextHeight: CGFloat = 18
 
     static var chromeHeight: CGFloat {
         headerHeight + footerHeight + 2 * separatorHeight
     }
 
-    static func contentHeight(seatCount: Int, groupCount: Int, showingSettings: Bool) -> CGFloat {
-        let rows = max(1, seatCount)
-        let dividers = max(0, groupCount - 1)
-        let matrix = columnHeaderHeight
-            + 2 * bodyVerticalPadding
-            + CGFloat(rows) * rowHeight
-            + CGFloat(max(0, rows - 1)) * rowSpacing
-            + CGFloat(dividers) * groupDividerHeight
-        let target = showingSettings ? max(matrix, settingsMinHeight) : matrix
+    static func contentHeight(
+        seatCount: Int,
+        groupCount: Int,
+        showingSettings: Bool,
+        speedRowCount: Int = 0,
+        expandedSpeedDailyRows: Int = 0,
+        expandedSpeedHasContext: Bool = false
+    ) -> CGFloat {
+        let matrix: CGFloat
+        if seatCount == 0 && speedRowCount > 0 {
+            matrix = 0
+        } else {
+            let rows = max(1, seatCount)
+            let dividers = max(0, groupCount - 1)
+            matrix = columnHeaderHeight
+                + 2 * bodyVerticalPadding
+                + CGFloat(rows) * rowHeight
+                + CGFloat(max(0, rows - 1)) * rowSpacing
+                + CGFloat(dividers) * groupDividerHeight
+        }
+
+        let speedHeight: CGFloat
+        if speedRowCount > 0 {
+            var h = separatorHeight + 2
+                + speedSectionHeaderHeight
+                + speedColumnHeaderHeight
+                + CGFloat(speedRowCount) * speedRowHeight
+                + CGFloat(max(0, speedRowCount - 1)) * speedRowSpacing
+                + bodyVerticalPadding
+            if expandedSpeedDailyRows > 0 {
+                h += speedDetailHeaderHeight
+                    + CGFloat(expandedSpeedDailyRows) * speedDetailRowHeight
+                    + CGFloat(expandedSpeedDailyRows) * 4
+                    + (expandedSpeedHasContext ? speedDetailContextHeight + 4 : 0)
+                    + 16
+            }
+            speedHeight = h
+        } else {
+            speedHeight = 0
+        }
+
+        let combined = matrix + speedHeight
+        let target = showingSettings ? max(combined, settingsMinHeight) : combined
         return max(minContentHeight, target)
     }
 
-    static func panelHeight(seatCount: Int, groupCount: Int, showingSettings: Bool, maxHeight: CGFloat) -> CGFloat {
+    static func panelHeight(
+        seatCount: Int,
+        groupCount: Int,
+        showingSettings: Bool,
+        speedRowCount: Int = 0,
+        expandedSpeedDailyRows: Int = 0,
+        expandedSpeedHasContext: Bool = false,
+        maxHeight: CGFloat
+    ) -> CGFloat {
         let maxContent = max(minContentHeight, maxHeight - chromeHeight)
-        let content = min(contentHeight(seatCount: seatCount, groupCount: groupCount, showingSettings: showingSettings), maxContent)
+        let content = min(
+            contentHeight(
+                seatCount: seatCount,
+                groupCount: groupCount,
+                showingSettings: showingSettings,
+                speedRowCount: speedRowCount,
+                expandedSpeedDailyRows: expandedSpeedDailyRows,
+                expandedSpeedHasContext: expandedSpeedHasContext
+            ),
+            maxContent
+        )
         return chromeHeight + content
     }
 }
