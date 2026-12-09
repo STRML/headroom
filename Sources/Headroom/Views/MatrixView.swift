@@ -33,6 +33,7 @@ struct MatrixView: View {
                                         SeatRowView(
                                             seat: seat,
                                             now: model.now,
+                                            displayMode: model.preferences.displayMode,
                                             isFocused: model.focusedSeatID == seat.id,
                                             col5hWidth: Self.col5hWidth,
                                             col7dWidth: Self.col7dWidth,
@@ -54,13 +55,16 @@ struct MatrixView: View {
     }
 
     private var columnHeader: some View {
-        HStack(spacing: 0) {
+        let modeSuffix = model.preferences.displayMode.shortLabel
+        return HStack(spacing: 0) {
             Text("SUBSCRIPTION")
                 .frame(maxWidth: .infinity, alignment: .leading)
             Text("5-HOUR")
                 .frame(width: Self.col5hWidth, alignment: .leading)
+                .help("5-hour window (% \(modeSuffix))")
             Text("7-DAY")
                 .frame(width: Self.col7dWidth, alignment: .leading)
+                .help("7-day window (% \(modeSuffix))")
             Text("HEADROOM")
                 .frame(width: Self.colScoreWidth, alignment: .trailing)
                 .help("Projected 7-day % unused at reset at \(Int(model.config.dailyPacePct.rounded()))%/day (★ includes preference/weight)")
@@ -91,6 +95,7 @@ struct MatrixView: View {
 private struct SeatRowView: View {
     let seat: ScoredSeat
     let now: TimeInterval
+    let displayMode: UsageDisplayMode
     let isFocused: Bool
     let col5hWidth: CGFloat
     let col7dWidth: CGFloat
@@ -153,10 +158,17 @@ private struct SeatRowView: View {
     @ViewBuilder
     private func windowCell(_ window: QuotaWindow?, isShort: Bool, reserved: Bool) -> some View {
         if let window, !isShort || window.isActiveShortWindow {
+            let shown = displayMode.displayPercent(fromUsed: window.used)
             HStack(spacing: 6) {
-                RingGaugeView(usedPercent: window.used, diameter: 14, lineWidth: 2.2, reserved: reserved)
+                RingGaugeView(
+                    usedPercent: window.used,
+                    diameter: 14,
+                    lineWidth: 2.2,
+                    reserved: reserved,
+                    displayMode: displayMode
+                )
                 VStack(alignment: .leading, spacing: 0.5) {
-                    Text("\(Int(window.used.rounded()))%")
+                    Text("\(Int(shown.rounded()))%")
                         .font(.system(size: 11, weight: .semibold).monospacedDigit())
                         .foregroundStyle(.primary)
                     Text(UsageFormatting.countdown(until: window.resetsAt, now: now))
@@ -181,11 +193,14 @@ private struct SeatRowView: View {
 
     private var accessibilitySummary: String {
         var parts: [String] = []
+        let label = displayMode.shortLabel
         if let w5 = seat.reading.window5h, w5.isActiveShortWindow {
-            parts.append("5-hour \(Int(w5.used.rounded())) percent used")
+            let pct = Int(displayMode.displayPercent(fromUsed: w5.used).rounded())
+            parts.append("5-hour \(pct) percent \(label)")
         }
         if let w7 = seat.reading.window7d {
-            parts.append("7-day \(Int(w7.used.rounded())) percent used")
+            let pct = Int(displayMode.displayPercent(fromUsed: w7.used).rounded())
+            parts.append("7-day \(pct) percent \(label)")
         }
         parts.append("score \(seat.score.badgeText)")
         return parts.joined(separator: ", ")

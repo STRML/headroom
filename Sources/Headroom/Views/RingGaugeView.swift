@@ -1,3 +1,4 @@
+import HeadroomCore
 import SwiftUI
 
 enum UsageTint {
@@ -16,9 +17,11 @@ struct RingGaugeView: View {
     var lineWidth: CGFloat = 2.2
     var reserved: Bool = false
     var tintOverride: Color? = nil
+    var displayMode: UsageDisplayMode = .used
 
     private var fraction: Double {
-        let clamped = min(max(usedPercent / 100.0, 0), 1)
+        let shown = displayMode.displayPercent(fromUsed: usedPercent)
+        let clamped = min(max(shown / 100.0, 0), 1)
         return clamped > 0.004 ? max(clamped, 0.04) : 0
     }
 

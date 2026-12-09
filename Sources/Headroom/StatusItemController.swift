@@ -115,7 +115,16 @@ final class StatusItemController: NSObject {
             item.state = model.preferences.iconMode == mode ? .on : .off
             menu.addItem(item)
         }
+        if model.preferences.iconMode == .dualRingsPlusPercent, !model.snapshot.seats.isEmpty {
+            menu.addItem(dualSeatSubmenuItem(title: "Left Ring", slot: 0))
+            menu.addItem(dualSeatSubmenuItem(title: "Right Ring", slot: 1))
+        }
         menu.addItem(.separator())
+
+        let displayItem = NSMenuItem(title: "Show Remaining %", action: #selector(toggleDisplayMode), keyEquivalent: "")
+        displayItem.target = self
+        displayItem.state = model.preferences.displayMode == .remaining ? .on : .off
+        menu.addItem(displayItem)
 
         let colorItem = NSMenuItem(title: "Semantic Colors", action: #selector(toggleSemanticColors), keyEquivalent: "")
         colorItem.target = self
@@ -141,6 +150,42 @@ final class StatusItemController: NSObject {
 
     @objc private func toggleSemanticColors() {
         model.preferences.useSemanticColors.toggle()
+    }
+
+    @objc private func toggleDisplayMode() {
+        model.preferences.displayMode = model.preferences.displayMode == .used ? .remaining : .used
+    }
+
+    @objc private func selectDualSeat(_ sender: NSMenuItem) {
+        guard let pair = sender.representedObject as? (Int, String?) else { return }
+        model.preferences.setDualSeatID(pair.1, at: pair.0)
+    }
+
+    private func dualSeatSubmenuItem(title: String, slot: Int) -> NSMenuItem {
+        let parent = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let submenu = NSMenu()
+        let selected = model.preferences.dualSeatID(at: slot)
+
+        let autoItem = NSMenuItem(
+            title: slot == 0 ? "Auto (1st)" : "Auto (2nd)",
+            action: #selector(selectDualSeat(_:)),
+            keyEquivalent: ""
+        )
+        autoItem.target = self
+        autoItem.representedObject = (slot, nil as String?)
+        autoItem.state = selected == nil ? .on : .off
+        submenu.addItem(autoItem)
+        submenu.addItem(.separator())
+
+        for seat in model.snapshot.seats {
+            let item = NSMenuItem(title: seat.reading.name, action: #selector(selectDualSeat(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = (slot, seat.id as String?)
+            item.state = selected == seat.id ? .on : .off
+            submenu.addItem(item)
+        }
+        parent.submenu = submenu
+        return parent
     }
 
     private func desiredHeight(on screen: NSScreen?) -> CGFloat {
@@ -206,7 +251,20 @@ final class StatusItemController: NSObject {
         let img = MenuBarIconRenderer.render(snapshot: model.snapshot, preferences: model.preferences)
         img.accessibilityDescription = "Headroom subscription usage"
         statusItem.button?.image = img
-        if let best = model.snapshot.bestSeat {
+        if model.preferences.iconMode == .dualRingsPlusPercent {
+            let seats = model.snapshot.resolvedDualSeats(preferredIDs: model.preferences.dualSeatIDs)
+            if !seats.isEmpty {
+                let mode = model.preferences.displayMode
+                let parts = seats.map { seat in
+                    let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
+                    let shown = Int(mode.displayPercent(fromUsed: used).rounded())
+                    return "\(seat.reading.name) \(shown)% \(mode.shortLabel)"
+                }
+                statusItem.button?.toolTip = "Headroom · " + parts.joined(separator: " · ")
+            } else {
+                statusItem.button?.toolTip = "Headroom"
+            }
+        } else if let best = model.snapshot.bestSeat {
             statusItem.button?.toolTip = "Headroom · Best: \(best.reading.name) (\(best.score.badgeText))"
         } else {
             statusItem.button?.toolTip = "Headroom"

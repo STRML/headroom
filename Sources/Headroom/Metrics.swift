@@ -15,7 +15,7 @@ enum Metrics {
     static let statusItemGap: CGFloat = 4
     static let screenMargin: CGFloat = 8
     static let cornerRadius: CGFloat = 12
-    static let settingsMinHeight: CGFloat = 336
+    static let settingsMinHeight: CGFloat = 420
     static let speedSectionHeaderHeight: CGFloat = 28
     static let speedColumnHeaderHeight: CGFloat = 16
     static let speedRowHeight: CGFloat = 26

@@ -39,7 +39,8 @@ struct HeaderView: View {
                 usedPercent: bestUsed,
                 diameter: 15,
                 lineWidth: 2.3,
-                tintOverride: hasBest ? .white : .secondary
+                tintOverride: hasBest ? .white : .secondary,
+                displayMode: model.preferences.displayMode
             )
         }
         .frame(width: 32, height: 32)

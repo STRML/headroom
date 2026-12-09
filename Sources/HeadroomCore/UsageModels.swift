@@ -275,6 +275,44 @@ public struct HeadroomSnapshot: Equatable, Sendable {
         let ordered = (primary.isEmpty ? seats : primary)
         return Array(ordered.prefix(4))
     }
+
+    /// Resolves up to 2 seats for the dual-rings menu bar mode.
+    /// Explicit non-empty IDs in `preferredIDs` (slot 0, slot 1) are honored in order;
+    /// empty or missing slots fall back to the top available primary seats without duplicates.
+    public func resolvedDualSeats(preferredIDs: [String]) -> [ScoredSeat] {
+        guard !seats.isEmpty else { return [] }
+        let primary = seats.filter { !$0.reading.isAuxiliaryPool }
+        let fallbackPool = primary.count >= 2 ? primary : seats
+        let byID = Dictionary(uniqueKeysWithValues: seats.map { ($0.id, $0) })
+
+        let explicit0: ScoredSeat? = preferredIDs.indices.contains(0) ? byID[preferredIDs[0]] : nil
+        let explicit1: ScoredSeat? = preferredIDs.indices.contains(1) ? byID[preferredIDs[1]] : nil
+
+        var claimed = Set<String>()
+        if let s = explicit0 { claimed.insert(s.id) }
+        if let s = explicit1 { claimed.insert(s.id) }
+
+        func nextFallback() -> ScoredSeat? {
+            if let candidate = fallbackPool.first(where: { !claimed.contains($0.id) }) {
+                claimed.insert(candidate.id)
+                return candidate
+            }
+            if let candidate = seats.first(where: { !claimed.contains($0.id) }) {
+                claimed.insert(candidate.id)
+                return candidate
+            }
+            return nil
+        }
+
+        var result: [ScoredSeat] = []
+        if let first = explicit0 ?? nextFallback() {
+            result.append(first)
+        }
+        if let second = (explicit1?.id != result.first?.id ? explicit1 : nil) ?? nextFallback() {
+            result.append(second)
+        }
+        return result
+    }
 }
 
 public enum UsageFormatting {

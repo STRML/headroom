@@ -58,52 +58,107 @@ struct SettingsSheetView: View {
     // MARK: - Display Tab
 
     private var displayTab: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            VStack(alignment: .leading, spacing: 4) {
-                Text("ALWAYS-ON MENU BAR ICON")
-                    .font(.system(size: 9.5, weight: .semibold))
-                    .foregroundStyle(.tertiary)
-                ForEach(MenuBarIconMode.allCases) { mode in
-                    iconModeRow(mode)
-                }
-            }
-
-            Divider()
-
-            HStack {
-                Toggle("Semantic colors in menu bar", isOn: semanticBinding)
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .font(.system(size: 12))
-            }
-
-            HStack {
-                Text("Background refresh")
-                    .font(.system(size: 12))
-                Spacer()
-                Picker("", selection: cadenceBinding) {
-                    ForEach(RefreshCadence.allCases) { cadence in
-                        Text(cadence.label).tag(cadence)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("ALWAYS-ON MENU BAR ICON")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(.tertiary)
+                    ForEach(MenuBarIconMode.allCases) { mode in
+                        iconModeRow(mode)
+                        if mode == .dualRingsPlusPercent && model.preferences.iconMode == .dualRingsPlusPercent {
+                            dualSeatPickers
+                        }
                     }
                 }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .controlSize(.small)
-                .frame(width: 116)
-            }
 
-            HStack {
-                Toggle("Launch at login", isOn: launchBinding)
-                    .toggleStyle(.switch)
+                Divider()
+
+                HStack {
+                    Text("Usage display")
+                        .font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: displayModeBinding) {
+                        ForEach(UsageDisplayMode.allCases) { mode in
+                            Text(mode.title).tag(mode)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.segmented)
                     .controlSize(.small)
-                    .font(.system(size: 12))
-                Spacer()
-                Button("Edit JSON…") {
-                    openConfigFile()
+                    .frame(width: 136)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
+
+                HStack {
+                    Toggle("Semantic colors in menu bar", isOn: semanticBinding)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 12))
+                }
+
+                HStack {
+                    Text("Background refresh")
+                        .font(.system(size: 12))
+                    Spacer()
+                    Picker("", selection: cadenceBinding) {
+                        ForEach(RefreshCadence.allCases) { cadence in
+                            Text(cadence.label).tag(cadence)
+                        }
+                    }
+                    .labelsHidden()
+                    .pickerStyle(.menu)
+                    .controlSize(.small)
+                    .frame(width: 116)
+                }
+
+                HStack {
+                    Toggle("Launch at login", isOn: launchBinding)
+                        .toggleStyle(.switch)
+                        .controlSize(.small)
+                        .font(.system(size: 12))
+                    Spacer()
+                    Button("Edit JSON…") {
+                        openConfigFile()
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                }
             }
+        }
+    }
+
+    private var dualSeatPickers: some View {
+        HStack(spacing: 8) {
+            dualSeatSlotPicker(title: "Left", slot: 0)
+            dualSeatSlotPicker(title: "Right", slot: 1)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
+    }
+
+    private func dualSeatSlotPicker(title: String, slot: Int) -> some View {
+        let selectedID = model.preferences.dualSeatID(at: slot) ?? ""
+        let availableSeats = model.snapshot.seats
+        let hasSelected = selectedID.isEmpty || availableSeats.contains(where: { $0.id == selectedID })
+
+        return HStack(spacing: 5) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(.secondary)
+            Picker("", selection: dualSeatBinding(slot: slot)) {
+                Text(slot == 0 ? "Auto (1st)" : "Auto (2nd)").tag("")
+                if !hasSelected {
+                    Text(selectedID).tag(selectedID)
+                }
+                ForEach(availableSeats) { seat in
+                    Text(seat.reading.name).tag(seat.id)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .controlSize(.small)
+            .frame(maxWidth: .infinity)
         }
     }
 
@@ -283,7 +338,9 @@ struct SettingsSheetView: View {
         let previewPrefs = HeadroomPreferences(
             iconMode: mode,
             useSemanticColors: model.preferences.useSemanticColors,
-            refreshCadence: model.preferences.refreshCadence
+            refreshCadence: model.preferences.refreshCadence,
+            displayMode: model.preferences.displayMode,
+            dualSeatIDs: model.preferences.dualSeatIDs
         )
         let preview = MenuBarIconRenderer.render(snapshot: model.snapshot, preferences: previewPrefs)
 
@@ -320,6 +377,20 @@ struct SettingsSheetView: View {
         }
         .buttonStyle(.plain)
         .focusEffectDisabled()
+    }
+
+    private var displayModeBinding: Binding<UsageDisplayMode> {
+        Binding(
+            get: { model.preferences.displayMode },
+            set: { model.preferences.displayMode = $0 }
+        )
+    }
+
+    private func dualSeatBinding(slot: Int) -> Binding<String> {
+        Binding(
+            get: { model.preferences.dualSeatID(at: slot) ?? "" },
+            set: { model.preferences.setDualSeatID($0.isEmpty ? nil : $0, at: slot) }
+        )
     }
 
     private var semanticBinding: Binding<Bool> {
