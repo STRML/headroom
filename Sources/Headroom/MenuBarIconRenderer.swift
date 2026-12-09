@@ -27,7 +27,16 @@ enum MenuBarIconRenderer {
                 snapshot: snapshot,
                 semantic: semantic,
                 displayMode: displayMode,
-                preferredIDs: preferences.dualSeatIDs
+                preferredIDs: preferences.dualSeatIDs,
+                titles: preferences.dualSeatTitles
+            )
+        case .dualBarsPlusPercent:
+            return renderDualBarsPlusPercent(
+                snapshot: snapshot,
+                semantic: semantic,
+                displayMode: displayMode,
+                preferredIDs: preferences.dualSeatIDs,
+                titles: preferences.dualSeatTitles
             )
         }
     }
@@ -183,57 +192,107 @@ enum MenuBarIconRenderer {
         snapshot: HeadroomSnapshot,
         semantic: Bool,
         displayMode: UsageDisplayMode,
-        preferredIDs: [String]
+        preferredIDs: [String],
+        titles: [String]
     ) -> NSImage {
         let seats = snapshot.resolvedDualSeats(preferredIDs: preferredIDs)
         guard !seats.isEmpty else {
             return renderRingPlusPercent(snapshot: snapshot, semantic: semantic, displayMode: displayMode)
         }
 
-        let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
+        let titleFont = NSFont.systemFont(ofSize: 7.6, weight: .medium)
         let textColor: NSColor = semantic ? .labelColor : .black
-        let ringD: CGFloat = 12.0
-        let ringToText: CGFloat = 3.0
-        let pairGap: CGFloat = 7.0
+
+        let resolvedTitles: [String] = seats.indices.map { idx in
+            guard idx < titles.count else { return "" }
+            return HeadroomPreferences.clampDualTitle(titles[idx])
+        }
+        let hasTitles = resolvedTitles.contains { !$0.isEmpty }
+
+        // Match DiskGlance/Stats stacked proportions when titles are enabled:
+        // 7.6pt medium caption over 11.5pt semibold value inside a 22pt bar height.
+        let height: CGFloat = hasTitles ? 22.0 : 18.0
+        let ringD: CGFloat = hasTitles ? 10.0 : 12.0
+        let ringLineWidth: CGFloat = hasTitles ? 1.8 : 2.0
+        let ringToText: CGFloat = hasTitles ? 2.5 : 3.0
+        let pairGap: CGFloat = hasTitles ? 8.0 : 7.0
         let pad: CGFloat = 2.0
 
         struct Item {
             let used: Double
             let shown: Double
             let isReserved: Bool
-            let attr: NSAttributedString
-            let textSize: NSSize
+            let valueAttr: NSAttributedString
+            let valueSize: NSSize
+            let titleAttr: NSAttributedString?
+            let width: CGFloat
         }
 
-        let items: [Item] = seats.map { seat in
+        let items: [Item] = seats.enumerated().map { idx, seat in
             let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
             let shown = displayMode.displayPercent(fromUsed: used)
             let label = "\(Int(shown.rounded()))%"
-            let attr = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: textColor])
-            return Item(used: used, shown: shown, isReserved: seat.score.isReserved, attr: attr, textSize: attr.size())
+            let valueAttr = NSAttributedString(string: label, attributes: [.font: valueFont, .foregroundColor: textColor])
+            let valueSize = valueAttr.size()
+
+            let titleText = resolvedTitles[idx]
+            let titleAttr: NSAttributedString? = titleText.isEmpty
+                ? nil
+                : NSAttributedString(string: titleText, attributes: [.font: titleFont, .foregroundColor: textColor])
+            let titleSize = titleAttr?.size() ?? .zero
+
+            let bottomWidth = ringD + ringToText + ceil(valueSize.width)
+            let slotWidth = max(bottomWidth, ceil(titleSize.width))
+            return Item(
+                used: used,
+                shown: shown,
+                isReserved: seat.score.isReserved,
+                valueAttr: valueAttr,
+                valueSize: valueSize,
+                titleAttr: titleAttr,
+                width: slotWidth
+            )
         }
 
-        let pairsWidth = items.reduce(CGFloat(0)) { acc, item in
-            acc + ringD + ringToText + ceil(item.textSize.width)
-        }
+        let pairsWidth = items.reduce(CGFloat(0)) { $0 + $1.width }
         let width = pad * 2 + pairsWidth + pairGap * CGFloat(max(0, items.count - 1))
-        let size = NSSize(width: width, height: 18)
+        let size = NSSize(width: width, height: height)
 
         let image = NSImage(size: size, flipped: false) { rect in
             var x = pad
             for (idx, item) in items.enumerated() {
                 let ringColor: NSColor = semantic ? usageNSColor(used: item.used, reserved: item.isReserved) : .black
-                drawRing(
-                    center: NSPoint(x: x + ringD / 2, y: rect.midY),
-                    diameter: ringD,
-                    lineWidth: 2.0,
-                    fraction: item.shown / 100.0,
-                    color: ringColor,
-                    trackAlpha: 0.26
-                )
-                let textX = x + ringD + ringToText
-                item.attr.draw(at: NSPoint(x: textX, y: rect.midY - item.textSize.height / 2))
-                x = textX + ceil(item.textSize.width)
+                if hasTitles {
+                    // Bottom row aligns to DiskGlance VStack(spacing: -3).offset(y: 0.5).frame(height: 22)
+                    let valueY: CGFloat = 0.5
+                    let titleY: CGFloat = 11.5
+                    let ringCenterY: CGFloat = valueY + (-valueFont.descender) + valueFont.capHeight / 2.0
+
+                    if let titleAttr = item.titleAttr {
+                        titleAttr.draw(at: NSPoint(x: x, y: titleY))
+                    }
+                    drawRing(
+                        center: NSPoint(x: x + ringD / 2, y: ringCenterY),
+                        diameter: ringD,
+                        lineWidth: ringLineWidth,
+                        fraction: item.shown / 100.0,
+                        color: ringColor,
+                        trackAlpha: 0.26
+                    )
+                    item.valueAttr.draw(at: NSPoint(x: x + ringD + ringToText, y: valueY))
+                } else {
+                    drawRing(
+                        center: NSPoint(x: x + ringD / 2, y: rect.midY),
+                        diameter: ringD,
+                        lineWidth: ringLineWidth,
+                        fraction: item.shown / 100.0,
+                        color: ringColor,
+                        trackAlpha: 0.26
+                    )
+                    item.valueAttr.draw(at: NSPoint(x: x + ringD + ringToText, y: rect.midY - item.valueSize.height / 2))
+                }
+                x += item.width
                 if idx + 1 < items.count {
                     x += pairGap
                 }
@@ -242,6 +301,135 @@ enum MenuBarIconRenderer {
         }
         image.isTemplate = !semantic
         return image
+    }
+
+    private static func renderDualBarsPlusPercent(
+        snapshot: HeadroomSnapshot,
+        semantic: Bool,
+        displayMode: UsageDisplayMode,
+        preferredIDs: [String],
+        titles: [String]
+    ) -> NSImage {
+        let seats = snapshot.resolvedDualSeats(preferredIDs: preferredIDs)
+        guard !seats.isEmpty else {
+            return renderRingPlusPercent(snapshot: snapshot, semantic: semantic, displayMode: displayMode)
+        }
+
+        let resolvedTitles: [String] = seats.indices.map { idx in
+            guard idx < titles.count else { return "" }
+            return HeadroomPreferences.clampDualTitle(titles[idx])
+        }
+        let hasTitles = resolvedTitles.contains { !$0.isEmpty }
+
+        let valueFont = NSFont.monospacedDigitSystemFont(ofSize: hasTitles ? 11.0 : 11.5, weight: .semibold)
+        let titleFont = NSFont.systemFont(ofSize: 7.6, weight: .medium)
+        let textColor: NSColor = semantic ? .labelColor : .black
+
+        let height: CGFloat = hasTitles ? 22.0 : 20.0
+        let barHeight: CGFloat = 2.0
+        let pairGap: CGFloat = 8.0
+        let pad: CGFloat = 2.0
+
+        struct Item {
+            let used: Double
+            let shown: Double
+            let isReserved: Bool
+            let valueAttr: NSAttributedString
+            let titleAttr: NSAttributedString?
+            let width: CGFloat
+        }
+
+        let items: [Item] = seats.enumerated().map { idx, seat in
+            let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
+            let shown = displayMode.displayPercent(fromUsed: used)
+            let label = "\(Int(shown.rounded()))%"
+            let valueAttr = NSAttributedString(string: label, attributes: [.font: valueFont, .foregroundColor: textColor])
+            let valueSize = valueAttr.size()
+
+            let titleText = resolvedTitles[idx]
+            let titleAttr: NSAttributedString? = titleText.isEmpty
+                ? nil
+                : NSAttributedString(string: titleText, attributes: [.font: titleFont, .foregroundColor: textColor])
+            let titleSize = titleAttr?.size() ?? .zero
+
+            let slotWidth = max(ceil(valueSize.width), ceil(titleSize.width))
+            return Item(
+                used: used,
+                shown: shown,
+                isReserved: seat.score.isReserved,
+                valueAttr: valueAttr,
+                titleAttr: titleAttr,
+                width: slotWidth
+            )
+        }
+
+        let pairsWidth = items.reduce(CGFloat(0)) { $0 + $1.width }
+        let width = pad * 2 + pairsWidth + pairGap * CGFloat(max(0, items.count - 1))
+        let size = NSSize(width: width, height: height)
+
+        let image = NSImage(size: size, flipped: false) { _ in
+            var x = pad
+            for (idx, item) in items.enumerated() {
+                let barColor: NSColor = semantic ? usageNSColor(used: item.used, reserved: item.isReserved) : .black
+                if hasTitles {
+                    let barY: CGFloat = 0.0
+                    let valueBaseline: CGFloat = 3.6
+                    let valueY: CGFloat = valueBaseline + valueFont.descender
+                    let titleBaseline: CGFloat = 14.2
+                    let titleY: CGFloat = titleBaseline + titleFont.descender
+
+                    if let titleAttr = item.titleAttr {
+                        titleAttr.draw(at: NSPoint(x: x, y: titleY))
+                    }
+                    item.valueAttr.draw(at: NSPoint(x: x, y: valueY))
+                    drawBar(
+                        rect: NSRect(x: x, y: barY, width: item.width, height: barHeight),
+                        fraction: item.shown / 100.0,
+                        color: barColor,
+                        trackAlpha: 0.26
+                    )
+                } else {
+                    let barY: CGFloat = 2.0
+                    let valueBaseline: CGFloat = 6.5
+                    let valueY: CGFloat = valueBaseline + valueFont.descender
+
+                    item.valueAttr.draw(at: NSPoint(x: x, y: valueY))
+                    drawBar(
+                        rect: NSRect(x: x, y: barY, width: item.width, height: barHeight),
+                        fraction: item.shown / 100.0,
+                        color: barColor,
+                        trackAlpha: 0.26
+                    )
+                }
+                x += item.width
+                if idx + 1 < items.count {
+                    x += pairGap
+                }
+            }
+            return true
+        }
+        image.isTemplate = !semantic
+        return image
+    }
+
+    private static func drawBar(
+        rect: NSRect,
+        fraction: Double,
+        color: NSColor,
+        trackAlpha: CGFloat
+    ) {
+        let radius = rect.height / 2
+        let f = min(max(fraction, 0), 1)
+
+        color.withAlphaComponent(trackAlpha).setFill()
+        NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
+
+        if f > 0.005 {
+            let fillWidth = max(rect.height, rect.width * CGFloat(f))
+            let fillRect = NSRect(x: rect.minX, y: rect.minY, width: min(rect.width, fillWidth), height: rect.height)
+            color.setFill()
+            NSBezierPath(roundedRect: fillRect, xRadius: radius, yRadius: radius).fill()
+        }
     }
 
     private static func drawRing(

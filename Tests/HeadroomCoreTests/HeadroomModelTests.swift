@@ -84,11 +84,19 @@ struct HeadroomModelTests {
         prefs.displayMode = .remaining
         prefs.setDualSeatID("agy", at: 0)
         prefs.setDualSeatID("agy-beamtorana", at: 1)
+        prefs.setDualSeatTitle("AGY-my-extra", at: 0)
+        prefs.setDualSeatTitle("AGY-bt", at: 1)
         #expect(prefs.dualSeatIDs == ["agy", "agy-beamtorana"])
+        #expect(prefs.dualSeatTitles == ["AGY-my", "AGY-bt"])
 
-        // Picking the right slot's seat for the left slot swaps them cleanly instead of duplicating
+        // Picking the right slot's seat for the left slot swaps both seats and custom titles
         prefs.setDualSeatID("agy-beamtorana", at: 0)
         #expect(prefs.dualSeatIDs == ["agy-beamtorana", "agy"])
+        #expect(prefs.dualSeatTitles == ["AGY-bt", "AGY-my"])
+
+        // Whitespace-only title clears the slot
+        prefs.setDualSeatTitle("   ", at: 1)
+        #expect(prefs.dualSeatTitles == ["AGY-bt"])
 
         store.save(prefs)
         let reloaded = store.load()

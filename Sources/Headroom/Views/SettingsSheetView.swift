@@ -66,7 +66,7 @@ struct SettingsSheetView: View {
                         .foregroundStyle(.tertiary)
                     ForEach(MenuBarIconMode.allCases) { mode in
                         iconModeRow(mode)
-                        if mode == .dualRingsPlusPercent && model.preferences.iconMode == .dualRingsPlusPercent {
+                        if mode.isDualMode && model.preferences.iconMode == mode {
                             dualSeatPickers
                         }
                     }
@@ -128,24 +128,25 @@ struct SettingsSheetView: View {
     }
 
     private var dualSeatPickers: some View {
-        HStack(spacing: 8) {
-            dualSeatSlotPicker(title: "Left", slot: 0)
-            dualSeatSlotPicker(title: "Right", slot: 1)
+        VStack(alignment: .leading, spacing: 6) {
+            dualSeatSlotRow(title: "Left", slot: 0)
+            dualSeatSlotRow(title: "Right", slot: 1)
         }
         .padding(.horizontal, 8)
         .padding(.vertical, 6)
         .background(RoundedRectangle(cornerRadius: 6).fill(Color.primary.opacity(0.04)))
     }
 
-    private func dualSeatSlotPicker(title: String, slot: Int) -> some View {
+    private func dualSeatSlotRow(title: String, slot: Int) -> some View {
         let selectedID = model.preferences.dualSeatID(at: slot) ?? ""
         let availableSeats = model.snapshot.seats
         let hasSelected = selectedID.isEmpty || availableSeats.contains(where: { $0.id == selectedID })
 
-        return HStack(spacing: 5) {
+        return HStack(spacing: 6) {
             Text(title)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(.secondary)
+                .frame(width: 32, alignment: .leading)
             Picker("", selection: dualSeatBinding(slot: slot)) {
                 Text(slot == 0 ? "Auto (1st)" : "Auto (2nd)").tag("")
                 if !hasSelected {
@@ -159,6 +160,12 @@ struct SettingsSheetView: View {
             .pickerStyle(.menu)
             .controlSize(.small)
             .frame(maxWidth: .infinity)
+
+            TextField("Title (6)", text: dualSeatTitleBinding(slot: slot))
+                .textFieldStyle(.roundedBorder)
+                .controlSize(.small)
+                .frame(width: 82)
+                .help("Optional short caption (up to \(HeadroomPreferences.maxDualTitleLength) chars) shown above this ring")
         }
     }
 
@@ -340,7 +347,8 @@ struct SettingsSheetView: View {
             useSemanticColors: model.preferences.useSemanticColors,
             refreshCadence: model.preferences.refreshCadence,
             displayMode: model.preferences.displayMode,
-            dualSeatIDs: model.preferences.dualSeatIDs
+            dualSeatIDs: model.preferences.dualSeatIDs,
+            dualSeatTitles: model.preferences.dualSeatTitles
         )
         let preview = MenuBarIconRenderer.render(snapshot: model.snapshot, preferences: previewPrefs)
 
@@ -390,6 +398,13 @@ struct SettingsSheetView: View {
         Binding(
             get: { model.preferences.dualSeatID(at: slot) ?? "" },
             set: { model.preferences.setDualSeatID($0.isEmpty ? nil : $0, at: slot) }
+        )
+    }
+
+    private func dualSeatTitleBinding(slot: Int) -> Binding<String> {
+        Binding(
+            get: { model.preferences.dualSeatTitle(at: slot) },
+            set: { model.preferences.setDualSeatTitle($0, at: slot) }
         )
     }
 

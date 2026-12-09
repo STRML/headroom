@@ -115,9 +115,9 @@ final class StatusItemController: NSObject {
             item.state = model.preferences.iconMode == mode ? .on : .off
             menu.addItem(item)
         }
-        if model.preferences.iconMode == .dualRingsPlusPercent, !model.snapshot.seats.isEmpty {
-            menu.addItem(dualSeatSubmenuItem(title: "Left Ring", slot: 0))
-            menu.addItem(dualSeatSubmenuItem(title: "Right Ring", slot: 1))
+        if model.preferences.iconMode.isDualMode, !model.snapshot.seats.isEmpty {
+            menu.addItem(dualSeatSubmenuItem(title: "Left Slot", slot: 0))
+            menu.addItem(dualSeatSubmenuItem(title: "Right Slot", slot: 1))
         }
         menu.addItem(.separator())
 
@@ -251,7 +251,7 @@ final class StatusItemController: NSObject {
         let img = MenuBarIconRenderer.render(snapshot: model.snapshot, preferences: model.preferences)
         img.accessibilityDescription = "Headroom subscription usage"
         statusItem.button?.image = img
-        if model.preferences.iconMode == .dualRingsPlusPercent {
+        if model.preferences.iconMode.isDualMode {
             let seats = model.snapshot.resolvedDualSeats(preferredIDs: model.preferences.dualSeatIDs)
             if !seats.isEmpty {
                 let mode = model.preferences.displayMode
