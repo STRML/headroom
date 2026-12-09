@@ -294,6 +294,8 @@ public final class DemoQuotaEnvironment: QuotaEnvironment, @unchecked Sendable {
 // MARK: - Native macOS Environment (passive caches first, zero-token CLI refresh when stale)
 
 public struct NativeQuotaEnvironment: QuotaEnvironment {
+    private static let liveFailureBackoffSeconds: TimeInterval = 180
+
     public let homeURL: URL
     public let statusCacheDir: URL
     public let liveTimeoutSeconds: TimeInterval
@@ -659,10 +661,11 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         }
 
         let needsLive = allowLive && (forceLive || (best == nil) || ((best?.age ?? .infinity) > staleAfter))
-        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < Self.liveFailureBackoffSeconds
         if needsLive && !failedRecently {
             if let liveLimits = runClaudeLiveUsage(seatID: seatID, dirURL: dirURL, binaryOverride: binaryOverride, now: now) {
                 saveClaudeLiveJSON(liveLimits, to: liveURL)
+                removeFile(failedURL)
                 best = (liveLimits, 0)
             } else {
                 touchFile(failedURL)
@@ -805,12 +808,13 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
 
         let latestAge = readings.last.map { max(0, now - $0.timestamp) } ?? .infinity
         let needsLive = allowLive && (forceLive || readings.isEmpty || latestAge > staleAfter)
-        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < Self.liveFailureBackoffSeconds
         if needsLive && !failedRecently, let bin = codexBin {
             let isDefault = codexDir.standardizedFileURL == homeURL.appendingPathComponent(".codex").standardizedFileURL
             if let live = runCodexAppServer(binary: bin, codexHome: isDefault ? nil : codexDir.path, now: now) {
                 readings.append(live)
                 saveCodexCache(live, to: cacheURL, now: now)
+                removeFile(failedURL)
             } else {
                 touchFile(failedURL)
             }
@@ -972,22 +976,34 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
     ) -> [SeatReading] {
         let cmd = (commandOverride?.isEmpty == false) ? commandOverride! : prefix
         if disabled {
-            return [SeatReading(
-                id: prefix,
-                vendor: .antigravity,
-                name: (label?.isEmpty == false) ? label! : prefix,
-                subtitle: subtitle ?? "Gemini",
-                windows: [],
-                ageSeconds: nil,
-                command: cmd
-            )]
+            return [
+                SeatReading(
+                    id: prefix,
+                    vendor: .antigravity,
+                    name: (label?.isEmpty == false) ? label! : prefix,
+                    subtitle: subtitle ?? "Gemini",
+                    windows: [],
+                    ageSeconds: nil,
+                    command: cmd
+                ),
+                SeatReading(
+                    id: "\(prefix)-claude",
+                    vendor: .antigravity,
+                    name: "\(prefix)-claude",
+                    subtitle: "Claude + GPT",
+                    windows: [],
+                    ageSeconds: nil,
+                    command: cmd,
+                    isAuxiliaryPool: true
+                ),
+            ]
         }
 
-        let cacheTTL: TimeInterval = max(60.0, staleAfter)
+        let cacheTTL: TimeInterval = max(0.0, staleAfter)
         let failedURL = URL(fileURLWithPath: cacheURL.path + ".failed")
         var tsv: String?
         var age = fileAge(cacheURL, now: now)
-        let failedRecently = !forceLive && fileAge(failedURL, now: now) < 180
+        let failedRecently = !forceLive && fileAge(failedURL, now: now) < Self.liveFailureBackoffSeconds
 
         if !forceLive, age < cacheTTL, let cached = try? String(contentsOf: cacheURL, encoding: .utf8), cached.contains("Remaining") {
             tsv = cached
@@ -1010,6 +1026,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                 if let data = live.data(using: .utf8) {
                     atomicWrite(data, to: cacheURL)
                 }
+                removeFile(failedURL)
             } else {
                 touchFile(failedURL)
                 if let stale = try? String(contentsOf: cacheURL, encoding: .utf8), stale.contains("Remaining") {
@@ -1175,5 +1192,9 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         let fm = FileManager.default
         try? fm.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? Data().write(to: url, options: .atomic)
+    }
+
+    private func removeFile(_ url: URL) {
+        try? FileManager.default.removeItem(at: url)
     }
 }
