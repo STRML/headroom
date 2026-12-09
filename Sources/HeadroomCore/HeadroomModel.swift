@@ -61,7 +61,9 @@ public final class HeadroomModel {
         didSet {
             guard preferences != oldValue else { return }
             store.save(preferences)
-            rescheduleBackgroundTimer()
+            if preferences.refreshCadence != oldValue.refreshCadence {
+                rescheduleBackgroundTimer()
+            }
         }
     }
 

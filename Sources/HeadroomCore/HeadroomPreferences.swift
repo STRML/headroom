@@ -1,12 +1,45 @@
 import Foundation
 
+public enum UsageDisplayMode: String, CaseIterable, Codable, Sendable, Identifiable {
+    case used
+    case remaining
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .used: "Used %"
+        case .remaining: "Left %"
+        }
+    }
+
+    public var shortLabel: String {
+        switch self {
+        case .used: "used"
+        case .remaining: "left"
+        }
+    }
+
+    /// Percentage (0...100) to render for a window's `used` percentage.
+    public func displayPercent(fromUsed used: Double) -> Double {
+        let clamped = min(max(used, 0), 100)
+        return self == .used ? clamped : max(0, 100.0 - clamped)
+    }
+}
+
 public enum MenuBarIconMode: String, CaseIterable, Codable, Sendable, Identifiable {
     case vendorRings
     case microGrid2x2
     case singleConcentric
     case ringPlusPercent
+    case dualRingsPlusPercent
+    case dualBarsPlusPercent
 
     public var id: String { rawValue }
+
+    public var isDualMode: Bool {
+        self == .dualRingsPlusPercent || self == .dualBarsPlusPercent
+    }
 
     public var title: String {
         switch self {
@@ -14,6 +47,8 @@ public enum MenuBarIconMode: String, CaseIterable, Codable, Sendable, Identifiab
         case .microGrid2x2: "2×2 Micro Rings"
         case .singleConcentric: "Single Concentric"
         case .ringPlusPercent: "Ring + Best %"
+        case .dualRingsPlusPercent: "2 Rings + %"
+        case .dualBarsPlusPercent: "2 Bars + %"
         }
     }
 
@@ -22,7 +57,9 @@ public enum MenuBarIconMode: String, CaseIterable, Codable, Sendable, Identifiab
         case .vendorRings: "1 ring per vendor (Antigravity · Claude · Codex)"
         case .microGrid2x2: "Top 4 seats packed into one 16 pt icon"
         case .singleConcentric: "Best seat 7d outer + 5h inner (Wi-Fi width)"
-        case .ringPlusPercent: "Compact ring + % used of best seat"
+        case .ringPlusPercent: "Compact ring + % of best seat"
+        case .dualRingsPlusPercent: "2 selected seats side-by-side with rings (○55% ○39%)"
+        case .dualBarsPlusPercent: "Compact stacked title, %, and usage bar for 2 seats"
         }
     }
 }
@@ -46,18 +83,94 @@ public enum RefreshCadence: Int, CaseIterable, Codable, Sendable, Identifiable {
 }
 
 public struct HeadroomPreferences: Equatable, Sendable {
+    public static let maxDualTitleLength = 6
+
     public var iconMode: MenuBarIconMode
     public var useSemanticColors: Bool
     public var refreshCadence: RefreshCadence
+    public var displayMode: UsageDisplayMode
+    /// Up to 2 seat IDs pinned for dual menu bar modes (empty string / omitted slot = Auto).
+    public var dualSeatIDs: [String]
+    /// Up to 2 optional short titles (max 6 chars each) drawn above the left/right dual slots.
+    public var dualSeatTitles: [String]
 
     public init(
         iconMode: MenuBarIconMode = .vendorRings,
         useSemanticColors: Bool = true,
-        refreshCadence: RefreshCadence = .fiveMinutes
+        refreshCadence: RefreshCadence = .fiveMinutes,
+        displayMode: UsageDisplayMode = .used,
+        dualSeatIDs: [String] = [],
+        dualSeatTitles: [String] = []
     ) {
         self.iconMode = iconMode
         self.useSemanticColors = useSemanticColors
         self.refreshCadence = refreshCadence
+        self.displayMode = displayMode
+        self.dualSeatIDs = Self.normalizedDualSeatIDs(dualSeatIDs)
+        self.dualSeatTitles = Self.normalizedDualSeatTitles(dualSeatTitles)
+    }
+
+    public func dualSeatID(at slot: Int) -> String? {
+        guard slot >= 0, slot < dualSeatIDs.count else { return nil }
+        let value = dualSeatIDs[slot].trimmingCharacters(in: .whitespacesAndNewlines)
+        return value.isEmpty ? nil : value
+    }
+
+    public mutating func setDualSeatID(_ id: String?, at slot: Int) {
+        guard slot == 0 || slot == 1 else { return }
+        var slots = [dualSeatID(at: 0) ?? "", dualSeatID(at: 1) ?? ""]
+        let cleaned = id?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let previous = slots[slot]
+        slots[slot] = cleaned
+        // Avoid pinning the exact same seat in both slots: swap (along with custom titles) if needed.
+        let other = 1 - slot
+        if !cleaned.isEmpty && slots[other] == cleaned {
+            slots[other] = previous
+            var titles = [dualSeatTitle(at: 0), dualSeatTitle(at: 1)]
+            titles.swapAt(0, 1)
+            dualSeatTitles = Self.normalizedDualSeatTitles(titles)
+        }
+        dualSeatIDs = Self.normalizedDualSeatIDs(slots)
+    }
+
+    public func dualSeatTitle(at slot: Int) -> String {
+        guard slot >= 0, slot < dualSeatTitles.count else { return "" }
+        return dualSeatTitles[slot]
+    }
+
+    public mutating func setDualSeatTitle(_ title: String, at slot: Int) {
+        guard slot == 0 || slot == 1 else { return }
+        var titles = [dualSeatTitle(at: 0), dualSeatTitle(at: 1)]
+        titles[slot] = Self.clampDualTitle(title)
+        dualSeatTitles = Self.normalizedDualSeatTitles(titles)
+    }
+
+    public static func clampDualTitle(_ raw: String) -> String {
+        let singleLine = raw
+            .replacingOccurrences(of: "\n", with: " ")
+            .replacingOccurrences(of: "\r", with: " ")
+        if singleLine.trimmingCharacters(in: .whitespaces).isEmpty {
+            return ""
+        }
+        return String(singleLine.prefix(maxDualTitleLength))
+    }
+
+    private static func normalizedDualSeatIDs(_ raw: [String]) -> [String] {
+        let trimmed = raw.prefix(2).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+        if trimmed.allSatisfy(\.isEmpty) { return [] }
+        if trimmed.count == 2 && trimmed[1].isEmpty {
+            return [trimmed[0]]
+        }
+        return Array(trimmed)
+    }
+
+    private static func normalizedDualSeatTitles(_ raw: [String]) -> [String] {
+        let clamped = raw.prefix(2).map(clampDualTitle)
+        if clamped.allSatisfy(\.isEmpty) { return [] }
+        if clamped.count == 2 && clamped[1].isEmpty {
+            return [clamped[0]]
+        }
+        return Array(clamped)
     }
 }
 
@@ -84,7 +197,17 @@ public struct UserDefaultsPreferencesStore: PreferencesStore {
         let cadence: RefreshCadence = d.object(forKey: "headroom.refreshCadence") == nil
             ? .fiveMinutes
             : (RefreshCadence(rawValue: d.integer(forKey: "headroom.refreshCadence")) ?? .fiveMinutes)
-        return HeadroomPreferences(iconMode: mode, useSemanticColors: semantic, refreshCadence: cadence)
+        let display = d.string(forKey: "headroom.displayMode").flatMap(UsageDisplayMode.init(rawValue:)) ?? .used
+        let dualSeats = d.stringArray(forKey: "headroom.dualSeatIDs") ?? []
+        let dualTitles = d.stringArray(forKey: "headroom.dualSeatTitles") ?? []
+        return HeadroomPreferences(
+            iconMode: mode,
+            useSemanticColors: semantic,
+            refreshCadence: cadence,
+            displayMode: display,
+            dualSeatIDs: dualSeats,
+            dualSeatTitles: dualTitles
+        )
     }
 
     public func save(_ prefs: HeadroomPreferences) {
@@ -92,6 +215,9 @@ public struct UserDefaultsPreferencesStore: PreferencesStore {
         d.set(prefs.iconMode.rawValue, forKey: "headroom.iconMode")
         d.set(prefs.useSemanticColors, forKey: "headroom.semanticColors")
         d.set(prefs.refreshCadence.rawValue, forKey: "headroom.refreshCadence")
+        d.set(prefs.displayMode.rawValue, forKey: "headroom.displayMode")
+        d.set(prefs.dualSeatIDs, forKey: "headroom.dualSeatIDs")
+        d.set(prefs.dualSeatTitles, forKey: "headroom.dualSeatTitles")
     }
 }
 

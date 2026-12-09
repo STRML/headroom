@@ -31,15 +31,16 @@ struct HeaderView: View {
     }
 
     private var statusGlyph: some View {
-        let bestUsed = model.snapshot.bestSeat?.reading.window7d?.used ?? 0
+        let bestUsed = model.snapshot.bestSeat?.reading.primaryUsedPercent
         let hasBest = model.snapshot.bestSeat != nil
         return ZStack {
             Circle().fill(hasBest ? Color.accentColor : Color.primary.opacity(0.12))
             RingGaugeView(
-                usedPercent: bestUsed,
+                usedPercent: bestUsed ?? 0,
                 diameter: 15,
                 lineWidth: 2.3,
-                tintOverride: hasBest ? .white : .secondary
+                tintOverride: hasBest ? .white : .secondary,
+                displayMode: bestUsed == nil ? .used : model.preferences.displayMode
             )
         }
         .frame(width: 32, height: 32)
