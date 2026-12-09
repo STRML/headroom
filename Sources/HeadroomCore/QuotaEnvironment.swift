@@ -900,14 +900,16 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         killTimer.resume()
         defer {
             killTimer.cancel()
+            try? stdinPipe.fileHandleForWriting.close()
             if proc.isRunning { proc.terminate() }
             proc.waitUntilExit()
         }
 
+        // Keep stdin open until the reply arrives: current app-server builds exit on EOF without
+        // answering queued requests. The kill timer bounds the wait.
         if let reqData = requests.data(using: .utf8) {
             try? stdinPipe.fileHandleForWriting.write(contentsOf: reqData)
         }
-        try? stdinPipe.fileHandleForWriting.close()
 
         let handle = stdoutPipe.fileHandleForReading
         var buffer = Data()

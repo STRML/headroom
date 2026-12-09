@@ -63,6 +63,20 @@ struct QuotaParsersTests {
         #expect(reading.windows[1].used == 7)
     }
 
+    @Test("Skips Codex rollout rate_limits entries that carry no windows")
+    func parseCodexRolloutSkipsEmptyRateLimits() throws {
+        let now: TimeInterval = 1_796_410_800
+        let rollout = """
+        {"timestamp":"2026-12-09T08:03:29Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","primary":{"used_percent":10.0,"window_minutes":10080,"resets_at":\(now + 72 * 3600)},"secondary":null,"plan_type":"pro","rate_limit_reached_type":null}}}
+        {"timestamp":"2026-12-09T11:10:36Z","type":"event_msg","payload":{"type":"token_count","rate_limits":{"limit_id":"codex","limit_name":null,"primary":null,"secondary":null,"credits":null,"plan_type":null,"rate_limit_reached_type":null}}}
+        """
+        let readings = QuotaParsers.parseCodexRolloutData(Data(rollout.utf8), now: now)
+        #expect(readings.count == 1)
+        let reading = try #require(readings.first)
+        #expect(reading.windows.first?.used == 10)
+        #expect(reading.planType == "pro")
+    }
+
     @Test("Parses Antigravity `agy -p /quota` TSV with two pools and 1970 unstarted window")
     func parseAgyTSV() {
         let now: TimeInterval = 1_796_410_800
