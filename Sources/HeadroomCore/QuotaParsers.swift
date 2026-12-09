@@ -151,7 +151,11 @@ public enum QuotaParsers {
                 continue
             }
             let ts = (obj["timestamp"] as? String).flatMap(parseISOTimestamp) ?? 0
-            readings.append(parseCodexRateLimitsDict(rl, timestamp: ts, now: now))
+            let reading = parseCodexRateLimitsDict(rl, timestamp: ts, now: now)
+            // Current Codex builds log `rate_limits` with null windows on most turns. Such entries carry
+            // no usage, so they must not count as a fresh reading (or override the plan type).
+            if reading.windows.isEmpty && reading.limitReached == nil { continue }
+            readings.append(reading)
         }
         return readings
     }

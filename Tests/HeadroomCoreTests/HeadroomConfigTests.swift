@@ -318,4 +318,83 @@ struct HeadroomConfigTests {
         #expect(managed.first(where: { $0.id == "agy-test" })?.isEnabled == false)
         #expect(managed.first(where: { $0.id == "agy-test-claude" })?.isEnabled == false)
     }
+
+    @Test("Codex rollout entries without rate-limit windows don't make an older reading look fresh")
+    func codexEmptyRateLimitsDoNotRefreshAge() async throws {
+        let fm = FileManager.default
+        let fakeHome = fm.temporaryDirectory.appendingPathComponent("headroom-codex-empty-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: fakeHome) }
+
+        let codexSessions = fakeHome.appendingPathComponent(".codex/sessions/2026/12/09")
+        try fm.createDirectory(at: codexSessions, withIntermediateDirectories: true)
+
+        let now = Date().timeIntervalSince1970
+        let realLine = """
+        {"timestamp":"\(Self.utcISOString(offsetSeconds: -5 * 3600))","rate_limits":{"primary":{"used_percent":10,"window_minutes":10080,"resets_at":\(now + 72 * 3600)},"plan_type":"pro"}}
+        """
+        let emptyLine = """
+        {"timestamp":"\(Self.utcISOString(offsetSeconds: -30))","rate_limits":{"limit_id":"codex","primary":null,"secondary":null,"plan_type":null,"rate_limit_reached_type":null}}
+        """
+        try Data((realLine + "\n").utf8).write(to: codexSessions.appendingPathComponent("rollout-1.jsonl"))
+        try Data((emptyLine + "\n").utf8).write(to: codexSessions.appendingPathComponent("rollout-2.jsonl"))
+
+        let cfg = HeadroomConfig(
+            autoDiscover: false,
+            subscriptions: [SubscriptionEntry(id: "codex", vendor: .codex, configDir: "~/.codex")]
+        )
+        try cfg.save(to: HeadroomConfig.defaultConfigURL(home: fakeHome))
+
+        let env = NativeQuotaEnvironment(homeURL: fakeHome, allowLiveCLI: false)
+        let seat = try #require(await env.collect(forceLive: false).first { $0.id == "codex" })
+        #expect(seat.window7d?.used == 10)
+        #expect(seat.subtitle == "Pro")
+        let age = try #require(seat.ageSeconds)
+        #expect(age > 4 * 3600)
+    }
+
+    @Test("Codex live query keeps app-server stdin open until the rate-limits reply arrives")
+    func codexAppServerKeepsStdinOpen() async throws {
+        let fm = FileManager.default
+        let fakeHome = fm.temporaryDirectory.appendingPathComponent("headroom-codex-live-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: fakeHome) }
+        try fm.createDirectory(at: fakeHome.appendingPathComponent(".codex"), withIntermediateDirectories: true)
+
+        // Mimics current `codex app-server`: the reply comes after a short delay, and closing stdin
+        // shuts the server down without answering queued requests.
+        let weeklyReset = Int(Date().timeIntervalSince1970) + 72 * 3600
+        let fakeBin = fakeHome.appendingPathComponent("fake-codex.sh")
+        let script = """
+        #!/bin/sh
+        reply=""
+        while IFS= read -r line; do
+          case "$line" in
+            *'"id":2'*)
+              (sleep 0.3; echo '{"id":2,"result":{"rateLimits":{"planType":"pro","primary":{"usedPercent":14,"windowDurationMins":10080,"resetsAt":\(weeklyReset)}}}}') &
+              reply=$!
+              ;;
+          esac
+        done
+        [ -n "$reply" ] && kill "$reply" 2>/dev/null
+        exit 0
+        """
+        try Data(script.utf8).write(to: fakeBin)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.path)
+
+        let cfg = HeadroomConfig(
+            autoDiscover: false,
+            subscriptions: [
+                SubscriptionEntry(id: "codex", vendor: .codex, configDir: "~/.codex", binary: fakeBin.path),
+            ]
+        )
+        try cfg.save(to: HeadroomConfig.defaultConfigURL(home: fakeHome))
+
+        let env = NativeQuotaEnvironment(homeURL: fakeHome, allowLiveCLI: true)
+        let seat = try #require(await env.collect(forceLive: true).first { $0.id == "codex" })
+        #expect(seat.window7d?.used == 14)
+        #expect(seat.subtitle == "Pro")
+
+        let cacheDir = fakeHome.appendingPathComponent(".cache/claude")
+        #expect(fm.fileExists(atPath: cacheDir.appendingPathComponent("codex-limits.json").path))
+        #expect(!fm.fileExists(atPath: cacheDir.appendingPathComponent("codex-limits.json.failed").path))
+    }
 }
