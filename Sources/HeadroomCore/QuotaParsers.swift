@@ -245,12 +245,47 @@ public enum QuotaParsers {
     // MARK: - Helpers
 
     public static func parseISOTimestamp(_ stamp: String) -> TimeInterval? {
-        let trimmed = String(stamp.prefix(19))
-        let fmt = DateFormatter()
-        fmt.locale = Locale(identifier: "en_US_POSIX")
-        fmt.timeZone = TimeZone(secondsFromGMT: 0)
-        fmt.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        return fmt.date(from: trimmed)?.timeIntervalSince1970
+        let bytes = Array(stamp.utf8)
+        guard bytes.count >= 19,
+              bytes[4] == 45, bytes[7] == 45,
+              bytes[10] == 84,
+              bytes[13] == 58, bytes[16] == 58 else {
+            return nil
+        }
+        func digits(_ start: Int, _ count: Int) -> Int? {
+            var v = 0
+            for i in start..<(start + count) {
+                let c = bytes[i]
+                guard c >= 48, c <= 57 else { return nil }
+                v = v * 10 + Int(c - 48)
+            }
+            return v
+        }
+        guard let year = digits(0, 4),
+              let month = digits(5, 2), (1...12).contains(month),
+              let day = digits(8, 2),
+              let hour = digits(11, 2), (0...23).contains(hour),
+              let minute = digits(14, 2), (0...59).contains(minute),
+              let second = digits(17, 2), (0...59).contains(second) else {
+            return nil
+        }
+        let isLeap = (year % 4 == 0 && year % 100 != 0) || (year % 400 == 0)
+        let maxDay: Int
+        switch month {
+        case 2: maxDay = isLeap ? 29 : 28
+        case 4, 6, 9, 11: maxDay = 30
+        default: maxDay = 31
+        }
+        guard (1...maxDay).contains(day) else { return nil }
+
+        // Civil date to days since 1970-01-01 (Howard Hinnant's algorithm, pure UTC)
+        let y = year - (month <= 2 ? 1 : 0)
+        let era = (y >= 0 ? y : y - 399) / 400
+        let yoe = y - era * 400
+        let doy = (153 * (month + (month > 2 ? -3 : 9)) + 2) / 5 + day - 1
+        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+        let days = era * 146_097 + doe - 719_468
+        return TimeInterval(days * 86_400 + hour * 3_600 + minute * 60 + second)
     }
 
     private static func parseWindowDict(_ dict: [String: Any]?, defaultLengthHours: Double, now: TimeInterval) -> QuotaWindow? {
