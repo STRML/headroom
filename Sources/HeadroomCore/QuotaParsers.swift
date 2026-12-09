@@ -7,11 +7,18 @@ public enum QuotaParsers {
         public var fiveHour: QuotaWindow?
         public var sevenDay: QuotaWindow?
         public var extraLabel: String?
+        public var extraQuota: ModelQuotaLabel?
 
-        public init(fiveHour: QuotaWindow? = nil, sevenDay: QuotaWindow? = nil, extraLabel: String? = nil) {
+        public init(
+            fiveHour: QuotaWindow? = nil,
+            sevenDay: QuotaWindow? = nil,
+            extraLabel: String? = nil,
+            extraQuota: ModelQuotaLabel? = nil
+        ) {
             self.fiveHour = fiveHour
             self.sevenDay = sevenDay
-            self.extraLabel = extraLabel
+            self.extraLabel = extraLabel ?? extraQuota?.formatted(for: .used)
+            self.extraQuota = extraQuota
         }
 
         public var windows: [QuotaWindow] {
@@ -26,10 +33,10 @@ public enum QuotaParsers {
         }
         let w5 = parseWindowDict(rl["five_hour"] as? [String: Any], defaultLengthHours: 5.0, now: now)
         let w7 = parseWindowDict(rl["seven_day"] as? [String: Any], defaultLengthHours: 168.0, now: now)
-        var extraLabel: String?
+        var extraQuota: ModelQuotaLabel?
         let standardKeys: Set<String> = ["five_hour", "seven_day"]
         if let sonnet = parseWindowDict(rl["seven_day_sonnet"] as? [String: Any], defaultLengthHours: 168.0, now: now) {
-            extraLabel = "Sonnet \(Int(sonnet.used.rounded()))%"
+            extraQuota = ModelQuotaLabel(name: "Sonnet", used: sonnet.used)
         } else {
             for key in rl.keys.sorted() where !standardKeys.contains(key) {
                 if let extra = parseWindowDict(rl[key] as? [String: Any], defaultLengthHours: 168.0, now: now) {
@@ -37,13 +44,13 @@ public enum QuotaParsers {
                         .replacingOccurrences(of: "seven_day_", with: "")
                         .replacingOccurrences(of: "_", with: " ")
                         .capitalized
-                    extraLabel = "\(cleanName) \(Int(extra.used.rounded()))%"
+                    extraQuota = ModelQuotaLabel(name: cleanName, used: extra.used)
                     break
                 }
             }
         }
         guard w5 != nil || w7 != nil else { return nil }
-        return ClaudeLimits(fiveHour: w5, sevenDay: w7, extraLabel: extraLabel)
+        return ClaudeLimits(fiveHour: w5, sevenDay: w7, extraQuota: extraQuota)
     }
 
     // MARK: - Claude `claude -p /usage` text
@@ -61,7 +68,7 @@ public enum QuotaParsers {
 
         var w5: QuotaWindow?
         var w7: QuotaWindow?
-        var extraLabel: String?
+        var extraQuota: ModelQuotaLabel?
 
         for match in matches {
             let kind = nsText.substring(with: match.range(at: 1)).lowercased()
@@ -80,11 +87,11 @@ public enum QuotaParsers {
             } else if kind.hasPrefix("week ("), kind.hasSuffix(")") {
                 let model = String(kind.dropFirst("week (".count).dropLast()).capitalized
                 let w = QuotaWindow.normalized(used: used, lengthHours: 168.0, resetsAt: resetEpoch, now: now)
-                extraLabel = "\(model) \(Int(w.used.rounded()))%"
+                extraQuota = ModelQuotaLabel(name: model, used: w.used)
             }
         }
         guard w5 != nil || w7 != nil else { return nil }
-        return ClaudeLimits(fiveHour: w5, sevenDay: w7, extraLabel: extraLabel)
+        return ClaudeLimits(fiveHour: w5, sevenDay: w7, extraQuota: extraQuota)
     }
 
     public static func parseClaudeResetDate(_ text: String, timeZoneID: String, now: TimeInterval) -> TimeInterval? {

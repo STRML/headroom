@@ -143,6 +143,22 @@ public enum HeadroomScore: Equatable, Hashable, Sendable {
     }
 }
 
+public struct ModelQuotaLabel: Equatable, Hashable, Sendable, Codable {
+    public var name: String
+    /// Exact percentage used (0...100), unrounded so remaining-mode conversion matches main windows.
+    public var used: Double
+
+    public init(name: String, used: Double) {
+        self.name = name
+        self.used = min(max(used, 0), 100)
+    }
+
+    public func formatted(for displayMode: UsageDisplayMode) -> String {
+        let shown = Int(displayMode.displayPercent(fromUsed: used).rounded())
+        return "\(name) \(shown)%"
+    }
+}
+
 public struct SeatReading: Equatable, Hashable, Sendable {
     public var id: String
     public var vendor: VendorKind
@@ -150,6 +166,7 @@ public struct SeatReading: Equatable, Hashable, Sendable {
     public var subtitle: String
     public var windows: [QuotaWindow]
     public var extraLabel: String?
+    public var extraQuota: ModelQuotaLabel?
     public var ageSeconds: TimeInterval?
     public var note: String
     public var limitReached: String?
@@ -163,6 +180,7 @@ public struct SeatReading: Equatable, Hashable, Sendable {
         subtitle: String,
         windows: [QuotaWindow],
         extraLabel: String? = nil,
+        extraQuota: ModelQuotaLabel? = nil,
         ageSeconds: TimeInterval? = nil,
         note: String = "",
         limitReached: String? = nil,
@@ -174,12 +192,21 @@ public struct SeatReading: Equatable, Hashable, Sendable {
         self.name = name
         self.subtitle = subtitle
         self.windows = windows
-        self.extraLabel = extraLabel
+        self.extraLabel = extraLabel ?? extraQuota?.formatted(for: .used)
+        self.extraQuota = extraQuota
         self.ageSeconds = ageSeconds
         self.note = note
         self.limitReached = limitReached
         self.command = command
         self.isAuxiliaryPool = isAuxiliaryPool
+    }
+
+    public func formattedExtraLabel(for displayMode: UsageDisplayMode) -> String? {
+        if let extraQuota {
+            return extraQuota.formatted(for: displayMode)
+        }
+        guard let extraLabel, !extraLabel.isEmpty else { return nil }
+        return extraLabel
     }
 
     public var window5h: QuotaWindow? {
@@ -188,6 +215,10 @@ public struct SeatReading: Equatable, Hashable, Sendable {
 
     public var window7d: QuotaWindow? {
         windows.filter { $0.lengthHours >= 24 }.max { $0.lengthHours < $1.lengthHours }
+    }
+
+    public var primaryUsedPercent: Double? {
+        window7d?.used ?? window5h?.used
     }
 }
 
@@ -250,7 +281,7 @@ public struct HeadroomSnapshot: Equatable, Sendable {
     }
 
     /// Best seat per vendor (for the compact vendor-rings menu bar icon).
-    public var vendorSummaries: [(vendor: VendorKind, usedPercent: Double, isReserved: Bool, isThrottled: Bool)] {
+    public var vendorSummaries: [(vendor: VendorKind, usedPercent: Double?, isReserved: Bool, isThrottled: Bool)] {
         VendorKind.allCases.compactMap { vendor in
             let vendorSeats = seats.filter { $0.reading.vendor == vendor && !$0.reading.isAuxiliaryPool }
             let pool = vendorSeats.isEmpty ? seats.filter { $0.reading.vendor == vendor } : vendorSeats
@@ -259,10 +290,9 @@ public struct HeadroomSnapshot: Equatable, Sendable {
                 ?? pool.filter { $0.score.isReady }.max { ($0.score.numericScore ?? -999) < ($1.score.numericScore ?? -999) }
                 ?? pool.min { ($0.reading.window7d?.used ?? 100) < ($1.reading.window7d?.used ?? 100) }
             guard let seat = representative else { return nil }
-            let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
             return (
                 vendor: vendor,
-                usedPercent: used,
+                usedPercent: seat.reading.primaryUsedPercent,
                 isReserved: seat.score.isReserved,
                 isThrottled: !seat.score.isReady
             )
@@ -276,24 +306,45 @@ public struct HeadroomSnapshot: Equatable, Sendable {
         return Array(ordered.prefix(4))
     }
 
-    /// Resolves up to 2 seats for the dual-rings menu bar mode.
+    public struct ResolvedDualSlot: Equatable, Sendable {
+        public let slot: Int
+        public let seat: ScoredSeat
+        /// True when the user pinned an explicit seat ID for this slot, that seat was unavailable,
+        /// and a fallback seat was substituted.
+        public let isFallbackForMissingPin: Bool
+
+        public init(slot: Int, seat: ScoredSeat, isFallbackForMissingPin: Bool) {
+            self.slot = slot
+            self.seat = seat
+            self.isFallbackForMissingPin = isFallbackForMissingPin
+        }
+    }
+
+    /// Resolves up to 2 seats for dual menu bar modes, preserving each seat's slot index (0 or 1).
     /// Explicit non-empty IDs in `preferredIDs` (slot 0, slot 1) are honored in order;
-    /// empty or missing slots fall back to the top available primary seats without duplicates.
-    public func resolvedDualSeats(preferredIDs: [String]) -> [ScoredSeat] {
+    /// empty or missing slots fall back to primary seats first, then auxiliary seats, without duplicates.
+    public func resolvedDualSlots(preferredIDs: [String]) -> [ResolvedDualSlot] {
         guard !seats.isEmpty else { return [] }
         let primary = seats.filter { !$0.reading.isAuxiliaryPool }
-        let fallbackPool = primary.count >= 2 ? primary : seats
-        let byID = Dictionary(uniqueKeysWithValues: seats.map { ($0.id, $0) })
+        let byID = Dictionary(seats.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
 
-        let explicit0: ScoredSeat? = preferredIDs.indices.contains(0) ? byID[preferredIDs[0]] : nil
-        let explicit1: ScoredSeat? = preferredIDs.indices.contains(1) ? byID[preferredIDs[1]] : nil
+        func rawPin(at slot: Int) -> String? {
+            guard preferredIDs.indices.contains(slot) else { return nil }
+            let trimmed = preferredIDs[slot].trimmingCharacters(in: .whitespacesAndNewlines)
+            return trimmed.isEmpty ? nil : trimmed
+        }
+
+        let pin0 = rawPin(at: 0)
+        let pin1 = rawPin(at: 1)
+        let explicit0: ScoredSeat? = pin0.flatMap { byID[$0] }
+        let explicit1: ScoredSeat? = pin1.flatMap { byID[$0] }
 
         var claimed = Set<String>()
         if let s = explicit0 { claimed.insert(s.id) }
         if let s = explicit1 { claimed.insert(s.id) }
 
         func nextFallback() -> ScoredSeat? {
-            if let candidate = fallbackPool.first(where: { !claimed.contains($0.id) }) {
+            if let candidate = primary.first(where: { !claimed.contains($0.id) }) {
                 claimed.insert(candidate.id)
                 return candidate
             }
@@ -304,14 +355,25 @@ public struct HeadroomSnapshot: Equatable, Sendable {
             return nil
         }
 
-        var result: [ScoredSeat] = []
-        if let first = explicit0 ?? nextFallback() {
-            result.append(first)
+        var result: [ResolvedDualSlot] = []
+        if let first = explicit0 {
+            result.append(ResolvedDualSlot(slot: 0, seat: first, isFallbackForMissingPin: false))
+        } else if let first = nextFallback() {
+            result.append(ResolvedDualSlot(slot: 0, seat: first, isFallbackForMissingPin: pin0 != nil))
         }
-        if let second = (explicit1?.id != result.first?.id ? explicit1 : nil) ?? nextFallback() {
-            result.append(second)
+
+        let validExplicit1 = explicit1?.id != result.first?.seat.id ? explicit1 : nil
+        if let second = validExplicit1 {
+            result.append(ResolvedDualSlot(slot: 1, seat: second, isFallbackForMissingPin: false))
+        } else if let second = nextFallback() {
+            result.append(ResolvedDualSlot(slot: 1, seat: second, isFallbackForMissingPin: pin1 != nil))
         }
         return result
+    }
+
+    /// Resolves up to 2 seats for dual menu bar modes.
+    public func resolvedDualSeats(preferredIDs: [String]) -> [ScoredSeat] {
+        resolvedDualSlots(preferredIDs: preferredIDs).map(\.seat)
     }
 }
 

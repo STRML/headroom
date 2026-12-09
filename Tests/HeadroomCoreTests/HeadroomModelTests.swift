@@ -67,6 +67,12 @@ struct HeadroomModelTests {
         #expect(UsageDisplayMode.remaining.displayPercent(fromUsed: 100) == 0)
         #expect(UsageDisplayMode.remaining.displayPercent(fromUsed: 120) == 0)
         #expect(UsageDisplayMode.used.displayPercent(fromUsed: -5) == 0)
+        let sonnet = ModelQuotaLabel(name: "Sonnet", used: 20.5)
+        #expect(sonnet.formatted(for: .used) == "Sonnet 21%")
+        #expect(sonnet.formatted(for: .remaining) == "Sonnet 80%")
+        let mainRemaining = Int(UsageDisplayMode.remaining.displayPercent(fromUsed: 20.5).rounded())
+        #expect(sonnet.formatted(for: .remaining) == "Sonnet \(mainRemaining)%")
+        #expect(ModelQuotaLabel(name: "Opus 4.5", used: 100).formatted(for: .remaining) == "Opus 4.5 0%")
     }
 
     @Test("HeadroomPreferences persists displayMode and dualSeatIDs in UserDefaults and swaps duplicate slots")
@@ -83,20 +89,20 @@ struct HeadroomModelTests {
         prefs.iconMode = .dualRingsPlusPercent
         prefs.displayMode = .remaining
         prefs.setDualSeatID("agy", at: 0)
-        prefs.setDualSeatID("agy-beamtorana", at: 1)
+        prefs.setDualSeatID("agy-work", at: 1)
         prefs.setDualSeatTitle("AGY-my-extra", at: 0)
-        prefs.setDualSeatTitle("AGY-bt", at: 1)
-        #expect(prefs.dualSeatIDs == ["agy", "agy-beamtorana"])
-        #expect(prefs.dualSeatTitles == ["AGY-my", "AGY-bt"])
+        prefs.setDualSeatTitle("AGY-wk", at: 1)
+        #expect(prefs.dualSeatIDs == ["agy", "agy-work"])
+        #expect(prefs.dualSeatTitles == ["AGY-my", "AGY-wk"])
 
         // Picking the right slot's seat for the left slot swaps both seats and custom titles
-        prefs.setDualSeatID("agy-beamtorana", at: 0)
-        #expect(prefs.dualSeatIDs == ["agy-beamtorana", "agy"])
-        #expect(prefs.dualSeatTitles == ["AGY-bt", "AGY-my"])
+        prefs.setDualSeatID("agy-work", at: 0)
+        #expect(prefs.dualSeatIDs == ["agy-work", "agy"])
+        #expect(prefs.dualSeatTitles == ["AGY-wk", "AGY-my"])
 
         // Whitespace-only title clears the slot
         prefs.setDualSeatTitle("   ", at: 1)
-        #expect(prefs.dualSeatTitles == ["AGY-bt"])
+        #expect(prefs.dualSeatTitles == ["AGY-wk"])
 
         store.save(prefs)
         let reloaded = store.load()
@@ -126,14 +132,58 @@ struct HeadroomModelTests {
         #expect(partial[1].id == "agy")
         #expect(partial[0].id != "agy")
 
-        // Missing ID falls back gracefully
-        let missing = snap.resolvedDualSeats(preferredIDs: ["nonexistent", "codex"])
-        #expect(missing.count == 2)
-        #expect(missing[1].id == "codex")
-        #expect(missing[0].id != "codex")
+        // Missing ID falls back gracefully and flags isFallbackForMissingPin so stale titles aren't misapplied
+        let missingSlots = snap.resolvedDualSlots(preferredIDs: ["nonexistent", "codex"])
+        #expect(missingSlots.count == 2)
+        #expect(missingSlots[0].isFallbackForMissingPin == true)
+        #expect(missingSlots[0].seat.id != "codex")
+        #expect(missingSlots[1].isFallbackForMissingPin == false)
+        #expect(missingSlots[1].seat.id == "codex")
 
-        // Single-seat snapshot returns 1 seat without duplicating
-        let singleSnap = HeadroomSnapshot(seats: Array(snap.seats.prefix(1)), collectedAt: env.now())
+        // Auto fallback always prefers the lone primary seat even when auxiliary seats precede it
+        let aux1 = ScoredSeat(
+            reading: SeatReading(id: "aux-1", vendor: .antigravity, name: "Aux 1", subtitle: "", windows: [], command: "agy", isAuxiliaryPool: true),
+            score: .unknown(reason: "no data"),
+            rankTier: 0,
+            isBest: false
+        )
+        let aux2 = ScoredSeat(
+            reading: SeatReading(id: "aux-2", vendor: .antigravity, name: "Aux 2", subtitle: "", windows: [], command: "agy", isAuxiliaryPool: true),
+            score: .unknown(reason: "no data"),
+            rankTier: 0,
+            isBest: false
+        )
+        let primaryOnly = ScoredSeat(
+            reading: SeatReading(id: "claude", vendor: .claude, name: "Claude", subtitle: "", windows: [], command: "claude", isAuxiliaryPool: false),
+            score: .unknown(reason: "no data"),
+            rankTier: 2,
+            isBest: false
+        )
+        let mixedSnap = HeadroomSnapshot(seats: [aux1, aux2, primaryOnly], collectedAt: env.now())
+        #expect(mixedSnap.resolvedDualSeats(preferredIDs: []).map(\.id) == ["claude", "aux-1"])
+
+        // Single-seat snapshot returns 1 seat without duplicating and preserves pinned slot index
+        let singleSeat = snap.seats[0]
+        let singleSnap = HeadroomSnapshot(seats: [singleSeat], collectedAt: env.now())
         #expect(singleSnap.resolvedDualSeats(preferredIDs: []).count == 1)
+        let pinnedRight = singleSnap.resolvedDualSlots(preferredIDs: ["", singleSeat.id])
+        #expect(pinnedRight.count == 1)
+        #expect(pinnedRight[0].slot == 1)
+        #expect(pinnedRight[0].seat.id == singleSeat.id)
+
+        // Duplicate seat IDs in snapshot do not crash
+        let dupSnap = HeadroomSnapshot(seats: [singleSeat, singleSeat], collectedAt: env.now())
+        #expect(dupSnap.resolvedDualSeats(preferredIDs: [singleSeat.id]).map(\.id) == [singleSeat.id])
+
+        // Seat with no quota windows reports nil primaryUsedPercent instead of 0% used (100% left)
+        let emptyReading = SeatReading(
+            id: "empty",
+            vendor: .claude,
+            name: "Claude",
+            subtitle: "",
+            windows: [],
+            command: "claude"
+        )
+        #expect(emptyReading.primaryUsedPercent == nil)
     }
 }

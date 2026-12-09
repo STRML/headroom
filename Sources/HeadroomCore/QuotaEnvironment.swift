@@ -94,7 +94,7 @@ public final class DemoQuotaEnvironment: QuotaEnvironment, @unchecked Sendable {
                     windows: [
                         QuotaWindow(used: 81, lengthHours: 168, resetsAt: now + 10.92 * 3600),
                     ],
-                    extraLabel: "Sonnet 18%",
+                    extraQuota: ModelQuotaLabel(name: "Sonnet", used: 18),
                     ageSeconds: 180,
                     command: "claude"
                 ),
@@ -106,7 +106,7 @@ public final class DemoQuotaEnvironment: QuotaEnvironment, @unchecked Sendable {
                     windows: [
                         QuotaWindow(used: 91, lengthHours: 168, resetsAt: now + 32.9 * 3600),
                     ],
-                    extraLabel: "Sonnet 23%",
+                    extraQuota: ModelQuotaLabel(name: "Sonnet", used: 23),
                     ageSeconds: 220,
                     command: "CLAUDE_CONFIG_DIR=~/.claude-pro claude"
                 ),
@@ -119,7 +119,7 @@ public final class DemoQuotaEnvironment: QuotaEnvironment, @unchecked Sendable {
                         QuotaWindow(used: 1, lengthHours: 5, resetsAt: now + 4.25 * 3600),
                         QuotaWindow(used: 81, lengthHours: 168, resetsAt: now + 12.92 * 3600),
                     ],
-                    extraLabel: "Sonnet 29%",
+                    extraQuota: ModelQuotaLabel(name: "Sonnet", used: 29),
                     ageSeconds: 420,
                     command: "CLAUDE_CONFIG_DIR=~/.claude-team claude"
                 ),
@@ -691,6 +691,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
             subtitle: resolvedSubtitle,
             windows: best.limits.windows,
             extraLabel: best.limits.extraLabel,
+            extraQuota: best.limits.extraQuota,
             ageSeconds: best.age,
             command: defaultCmd
         )

@@ -255,8 +255,10 @@ final class StatusItemController: NSObject {
             let seats = model.snapshot.resolvedDualSeats(preferredIDs: model.preferences.dualSeatIDs)
             if !seats.isEmpty {
                 let mode = model.preferences.displayMode
-                let parts = seats.map { seat in
-                    let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
+                let parts = seats.map { seat -> String in
+                    guard let used = seat.reading.primaryUsedPercent else {
+                        return "\(seat.reading.name) no data"
+                    }
                     let shown = Int(mode.displayPercent(fromUsed: used).rounded())
                     return "\(seat.reading.name) \(shown)% \(mode.shortLabel)"
                 }

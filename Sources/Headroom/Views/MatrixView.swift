@@ -108,7 +108,7 @@ private struct SeatRowView: View {
         if !seat.inlineNote.isEmpty {
             parts.append(seat.inlineNote)
         }
-        if let extra = seat.reading.extraLabel, !extra.isEmpty {
+        if let extra = seat.reading.formattedExtraLabel(for: displayMode) {
             parts.append(extra)
         }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")

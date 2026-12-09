@@ -165,7 +165,7 @@ struct SettingsSheetView: View {
                 .textFieldStyle(.roundedBorder)
                 .controlSize(.small)
                 .frame(width: 82)
-                .help("Optional short caption (up to \(HeadroomPreferences.maxDualTitleLength) chars) shown above this ring")
+                .help("Optional short caption (up to \(HeadroomPreferences.maxDualTitleLength) chars) shown above this slot")
         }
     }
 

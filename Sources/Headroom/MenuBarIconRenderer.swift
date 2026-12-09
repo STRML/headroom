@@ -56,7 +56,7 @@ enum MenuBarIconRenderer {
                     center: NSPoint(x: rect.midX, y: rect.midY),
                     diameter: d,
                     lineWidth: 2.1,
-                    fraction: 0,
+                    fraction: nil,
                     color: semantic ? NSColor.secondaryLabelColor : .black,
                     trackAlpha: 0.28
                 )
@@ -65,13 +65,14 @@ enum MenuBarIconRenderer {
             for (i, item) in summaries.enumerated() {
                 let cx = pad + d / 2 + CGFloat(i) * (d + gap)
                 let color: NSColor = semantic
-                    ? usageNSColor(used: item.usedPercent, reserved: item.isReserved)
+                    ? (item.usedPercent.map { usageNSColor(used: $0, reserved: item.isReserved) } ?? .secondaryLabelColor)
                     : .black
+                let fraction = item.usedPercent.map { displayMode.displayPercent(fromUsed: $0) / 100.0 }
                 drawRing(
                     center: NSPoint(x: cx, y: rect.midY),
                     diameter: d,
                     lineWidth: 2.2,
-                    fraction: displayMode.displayPercent(fromUsed: item.usedPercent) / 100.0,
+                    fraction: fraction,
                     color: color,
                     trackAlpha: semantic ? 0.24 : 0.28
                 )
@@ -93,15 +94,16 @@ enum MenuBarIconRenderer {
                 let center = NSPoint(x: rect.midX + off.0, y: rect.midY + off.1)
                 if idx < top.count {
                     let seat = top[idx]
-                    let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
+                    let used = seat.reading.primaryUsedPercent
                     let color: NSColor = semantic
-                        ? usageNSColor(used: used, reserved: seat.score.isReserved)
+                        ? (used.map { usageNSColor(used: $0, reserved: seat.score.isReserved) } ?? .secondaryLabelColor)
                         : .black
+                    let fraction = used.map { displayMode.displayPercent(fromUsed: $0) / 100.0 }
                     drawRing(
                         center: center,
                         diameter: d,
                         lineWidth: 1.7,
-                        fraction: displayMode.displayPercent(fromUsed: used) / 100.0,
+                        fraction: fraction,
                         color: color,
                         trackAlpha: semantic ? 0.25 : 0.28
                     )
@@ -110,7 +112,7 @@ enum MenuBarIconRenderer {
                         center: center,
                         diameter: d,
                         lineWidth: 1.4,
-                        fraction: 0,
+                        fraction: nil,
                         color: semantic ? NSColor.secondaryLabelColor : .black,
                         trackAlpha: 0.16
                     )
@@ -125,18 +127,21 @@ enum MenuBarIconRenderer {
     private static func renderSingleConcentric(snapshot: HeadroomSnapshot, semantic: Bool, displayMode: UsageDisplayMode) -> NSImage {
         let size = NSSize(width: 18, height: 18)
         let seat = snapshot.bestSeat ?? snapshot.seats.first
-        let w7 = seat?.reading.window7d?.used ?? 0
+        let w7 = seat?.reading.window7d?.used
         let w5 = seat?.reading.window5h
         let isRes = seat?.score.isReserved ?? false
 
         let image = NSImage(size: size, flipped: false) { rect in
             let center = NSPoint(x: rect.midX, y: rect.midY)
-            let outerColor: NSColor = semantic ? usageNSColor(used: w7, reserved: isRes) : .black
+            let outerColor: NSColor = semantic
+                ? (w7.map { usageNSColor(used: $0, reserved: isRes) } ?? .secondaryLabelColor)
+                : .black
+            let outerFraction = w7.map { displayMode.displayPercent(fromUsed: $0) / 100.0 }
             drawRing(
                 center: center,
                 diameter: 15.0,
                 lineWidth: 2.2,
-                fraction: displayMode.displayPercent(fromUsed: w7) / 100.0,
+                fraction: outerFraction,
                 color: outerColor,
                 trackAlpha: 0.25
             )
@@ -159,10 +164,10 @@ enum MenuBarIconRenderer {
 
     private static func renderRingPlusPercent(snapshot: HeadroomSnapshot, semantic: Bool, displayMode: UsageDisplayMode) -> NSImage {
         let seat = snapshot.bestSeat ?? snapshot.seats.first
-        let used = seat?.reading.window7d?.used ?? seat?.reading.window5h?.used ?? 0
-        let shown = displayMode.displayPercent(fromUsed: used)
+        let used = seat?.reading.primaryUsedPercent
+        let shown = used.map { displayMode.displayPercent(fromUsed: $0) }
         let isRes = seat?.score.isReserved ?? false
-        let label = seat == nil ? "—" : "\(Int(shown.rounded()))%"
+        let label = shown.map { "\(Int($0.rounded()))%" } ?? "—"
         let font = NSFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .semibold)
         let textColor: NSColor = semantic ? .labelColor : .black
         let attr = NSAttributedString(string: label, attributes: [.font: font, .foregroundColor: textColor])
@@ -172,12 +177,14 @@ enum MenuBarIconRenderer {
         let size = NSSize(width: width, height: 18)
 
         let image = NSImage(size: size, flipped: false) { rect in
-            let ringColor: NSColor = semantic ? usageNSColor(used: used, reserved: isRes) : .black
+            let ringColor: NSColor = semantic
+                ? (used.map { usageNSColor(used: $0, reserved: isRes) } ?? .secondaryLabelColor)
+                : .black
             drawRing(
                 center: NSPoint(x: 2 + ringD / 2, y: rect.midY),
                 diameter: ringD,
                 lineWidth: 2.0,
-                fraction: seat == nil ? 0 : shown / 100.0,
+                fraction: shown.map { $0 / 100.0 },
                 color: ringColor,
                 trackAlpha: 0.26
             )
@@ -195,8 +202,8 @@ enum MenuBarIconRenderer {
         preferredIDs: [String],
         titles: [String]
     ) -> NSImage {
-        let seats = snapshot.resolvedDualSeats(preferredIDs: preferredIDs)
-        guard !seats.isEmpty else {
+        let slots = snapshot.resolvedDualSlots(preferredIDs: preferredIDs)
+        guard !slots.isEmpty else {
             return renderRingPlusPercent(snapshot: snapshot, semantic: semantic, displayMode: displayMode)
         }
 
@@ -204,9 +211,9 @@ enum MenuBarIconRenderer {
         let titleFont = NSFont.systemFont(ofSize: 7.6, weight: .medium)
         let textColor: NSColor = semantic ? .labelColor : .black
 
-        let resolvedTitles: [String] = seats.indices.map { idx in
-            guard idx < titles.count else { return "" }
-            return HeadroomPreferences.clampDualTitle(titles[idx])
+        let resolvedTitles: [String] = slots.map { entry in
+            guard !entry.isFallbackForMissingPin, entry.slot < titles.count else { return "" }
+            return HeadroomPreferences.clampDualTitle(titles[entry.slot])
         }
         let hasTitles = resolvedTitles.contains { !$0.isEmpty }
 
@@ -220,8 +227,8 @@ enum MenuBarIconRenderer {
         let pad: CGFloat = 2.0
 
         struct Item {
-            let used: Double
-            let shown: Double
+            let used: Double?
+            let shown: Double?
             let isReserved: Bool
             let valueAttr: NSAttributedString
             let valueSize: NSSize
@@ -229,10 +236,11 @@ enum MenuBarIconRenderer {
             let width: CGFloat
         }
 
-        let items: [Item] = seats.enumerated().map { idx, seat in
-            let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
-            let shown = displayMode.displayPercent(fromUsed: used)
-            let label = "\(Int(shown.rounded()))%"
+        let items: [Item] = slots.enumerated().map { idx, entry in
+            let seat = entry.seat
+            let used = seat.reading.primaryUsedPercent
+            let shown = used.map { displayMode.displayPercent(fromUsed: $0) }
+            let label = shown.map { "\(Int($0.rounded()))%" } ?? "—"
             let valueAttr = NSAttributedString(string: label, attributes: [.font: valueFont, .foregroundColor: textColor])
             let valueSize = valueAttr.size()
 
@@ -262,7 +270,10 @@ enum MenuBarIconRenderer {
         let image = NSImage(size: size, flipped: false) { rect in
             var x = pad
             for (idx, item) in items.enumerated() {
-                let ringColor: NSColor = semantic ? usageNSColor(used: item.used, reserved: item.isReserved) : .black
+                let ringColor: NSColor = semantic
+                    ? (item.used.map { usageNSColor(used: $0, reserved: item.isReserved) } ?? .secondaryLabelColor)
+                    : .black
+                let fraction = item.shown.map { $0 / 100.0 }
                 if hasTitles {
                     // Bottom row aligns to DiskGlance VStack(spacing: -3).offset(y: 0.5).frame(height: 22)
                     let valueY: CGFloat = 0.5
@@ -276,7 +287,7 @@ enum MenuBarIconRenderer {
                         center: NSPoint(x: x + ringD / 2, y: ringCenterY),
                         diameter: ringD,
                         lineWidth: ringLineWidth,
-                        fraction: item.shown / 100.0,
+                        fraction: fraction,
                         color: ringColor,
                         trackAlpha: 0.26
                     )
@@ -286,7 +297,7 @@ enum MenuBarIconRenderer {
                         center: NSPoint(x: x + ringD / 2, y: rect.midY),
                         diameter: ringD,
                         lineWidth: ringLineWidth,
-                        fraction: item.shown / 100.0,
+                        fraction: fraction,
                         color: ringColor,
                         trackAlpha: 0.26
                     )
@@ -310,14 +321,14 @@ enum MenuBarIconRenderer {
         preferredIDs: [String],
         titles: [String]
     ) -> NSImage {
-        let seats = snapshot.resolvedDualSeats(preferredIDs: preferredIDs)
-        guard !seats.isEmpty else {
+        let slots = snapshot.resolvedDualSlots(preferredIDs: preferredIDs)
+        guard !slots.isEmpty else {
             return renderRingPlusPercent(snapshot: snapshot, semantic: semantic, displayMode: displayMode)
         }
 
-        let resolvedTitles: [String] = seats.indices.map { idx in
-            guard idx < titles.count else { return "" }
-            return HeadroomPreferences.clampDualTitle(titles[idx])
+        let resolvedTitles: [String] = slots.map { entry in
+            guard !entry.isFallbackForMissingPin, entry.slot < titles.count else { return "" }
+            return HeadroomPreferences.clampDualTitle(titles[entry.slot])
         }
         let hasTitles = resolvedTitles.contains { !$0.isEmpty }
 
@@ -331,18 +342,19 @@ enum MenuBarIconRenderer {
         let pad: CGFloat = 2.0
 
         struct Item {
-            let used: Double
-            let shown: Double
+            let used: Double?
+            let shown: Double?
             let isReserved: Bool
             let valueAttr: NSAttributedString
             let titleAttr: NSAttributedString?
             let width: CGFloat
         }
 
-        let items: [Item] = seats.enumerated().map { idx, seat in
-            let used = seat.reading.window7d?.used ?? seat.reading.window5h?.used ?? 0
-            let shown = displayMode.displayPercent(fromUsed: used)
-            let label = "\(Int(shown.rounded()))%"
+        let items: [Item] = slots.enumerated().map { idx, entry in
+            let seat = entry.seat
+            let used = seat.reading.primaryUsedPercent
+            let shown = used.map { displayMode.displayPercent(fromUsed: $0) }
+            let label = shown.map { "\(Int($0.rounded()))%" } ?? "—"
             let valueAttr = NSAttributedString(string: label, attributes: [.font: valueFont, .foregroundColor: textColor])
             let valueSize = valueAttr.size()
 
@@ -370,7 +382,10 @@ enum MenuBarIconRenderer {
         let image = NSImage(size: size, flipped: false) { _ in
             var x = pad
             for (idx, item) in items.enumerated() {
-                let barColor: NSColor = semantic ? usageNSColor(used: item.used, reserved: item.isReserved) : .black
+                let barColor: NSColor = semantic
+                    ? (item.used.map { usageNSColor(used: $0, reserved: item.isReserved) } ?? .secondaryLabelColor)
+                    : .black
+                let fraction = item.shown.map { $0 / 100.0 } ?? 0
                 if hasTitles {
                     let barY: CGFloat = 0.0
                     let valueBaseline: CGFloat = 3.6
@@ -384,7 +399,7 @@ enum MenuBarIconRenderer {
                     item.valueAttr.draw(at: NSPoint(x: x, y: valueY))
                     drawBar(
                         rect: NSRect(x: x, y: barY, width: item.width, height: barHeight),
-                        fraction: item.shown / 100.0,
+                        fraction: fraction,
                         color: barColor,
                         trackAlpha: 0.26
                     )
@@ -396,7 +411,7 @@ enum MenuBarIconRenderer {
                     item.valueAttr.draw(at: NSPoint(x: x, y: valueY))
                     drawBar(
                         rect: NSRect(x: x, y: barY, width: item.width, height: barHeight),
-                        fraction: item.shown / 100.0,
+                        fraction: fraction,
                         color: barColor,
                         trackAlpha: 0.26
                     )
@@ -436,19 +451,29 @@ enum MenuBarIconRenderer {
         center: NSPoint,
         diameter: CGFloat,
         lineWidth: CGFloat,
-        fraction: Double,
+        fraction: Double?,
         color: NSColor,
         trackAlpha: CGFloat
     ) {
         let radius = diameter / 2 - lineWidth / 2
-        let f = min(max(fraction, 0), 1)
 
         let track = NSBezierPath()
         track.appendArc(withCenter: center, radius: radius, startAngle: 0, endAngle: 360, clockwise: false)
         track.lineWidth = lineWidth
+        if fraction == nil {
+            // Dashed ring visually distinguishes missing data from a valid 0% (empty) quota ring,
+            // including in monochrome template mode.
+            let dash = max(1.6, lineWidth * 1.1)
+            let pattern: [CGFloat] = [dash, dash]
+            track.setLineDash(pattern, count: pattern.count, phase: 0)
+            color.withAlphaComponent(max(trackAlpha, 0.45)).setStroke()
+            track.stroke()
+            return
+        }
         color.withAlphaComponent(trackAlpha).setStroke()
         track.stroke()
 
+        let f = min(max(fraction ?? 0, 0), 1)
         if f > 0.005 {
             let sweep = max(f * 360.0, 18.0)
             let arc = NSBezierPath()

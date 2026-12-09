@@ -89,9 +89,9 @@ public struct HeadroomPreferences: Equatable, Sendable {
     public var useSemanticColors: Bool
     public var refreshCadence: RefreshCadence
     public var displayMode: UsageDisplayMode
-    /// Up to 2 seat IDs pinned for `.dualRingsPlusPercent` (empty string / omitted slot = Auto).
+    /// Up to 2 seat IDs pinned for dual menu bar modes (empty string / omitted slot = Auto).
     public var dualSeatIDs: [String]
-    /// Up to 2 optional short titles (max 6 chars each) drawn above the left/right dual rings.
+    /// Up to 2 optional short titles (max 6 chars each) drawn above the left/right dual slots.
     public var dualSeatTitles: [String]
 
     public init(
