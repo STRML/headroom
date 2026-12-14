@@ -57,10 +57,10 @@ public enum QuotaParsers {
 
     /// Parses lines like:
     ///   Current session: 21% used · resets Dec 5 at 2:59am (America/New_York)
-    ///   Current week (all models): 81% used · resets Dec 5 at 12:59am (America/New_York)
+    ///   Current week (all models): 81% used · day 6 of 7 · resets Dec 5 at 12:59am (America/New_York)
     ///   Current week (sonnet): 18% used · resets Dec 5 at 12:59am (America/New_York)
     public static func parseClaudeUsageOutput(_ text: String, now: TimeInterval) -> ClaudeLimits? {
-        let pattern = #"(?m)^Current (session|week \([^)]*\)): (\d+)% used(?: · resets (.+?) \((.+?)\))?"#
+        let pattern = #"(?m)^Current (session|week \([^)]*\)): (\d+)% used(?:[^\r\n]*? · resets (.+?) \((.+?)\))?"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let nsText = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))

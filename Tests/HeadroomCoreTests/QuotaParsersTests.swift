@@ -50,6 +50,37 @@ struct QuotaParsersTests {
         #expect(limits.sevenDay?.resetsAt != nil)
     }
 
+    @Test("Parses `claude -p /usage` with intermediate metadata like `day 6 of 7` before reset")
+    func parseClaudeUsageTextWithDayMetadata() throws {
+        let now = try #require(QuotaParsers.parseISOTimestamp("2026-12-14T23:00:00Z"))
+        let expectedReset = try #require(QuotaParsers.parseISOTimestamp("2026-12-16T06:00:00Z")) // Dec 16 1am EST
+        let text = """
+        You are currently using your subscription to power your Claude Code usage
+
+        Current week (all models): 54% used · day 6 of 7 · resets Dec 16 at 1am (America/New_York)
+        Current week (Fable): 57% used · resets Dec 16 at 1am (America/New_York)
+        """
+        let limits = try #require(QuotaParsers.parseClaudeUsageOutput(text, now: now))
+        #expect(limits.fiveHour == nil)
+        #expect(limits.sevenDay?.used == 54)
+        #expect(limits.sevenDay?.resetsAt == expectedReset)
+        #expect(limits.extraLabel == "Fable 57%")
+    }
+
+    @Test("Does not borrow reset time from a following line when a line omits resets")
+    func parseClaudeUsageTextNoCrossLineReset() throws {
+        let now = try #require(QuotaParsers.parseISOTimestamp("2026-12-14T23:00:00Z"))
+        let text = """
+        Current session: 15% used · active
+        Current week (all models): 54% used · day 6 of 7 · resets Dec 16 at 1am (America/New_York)
+        """
+        let limits = try #require(QuotaParsers.parseClaudeUsageOutput(text, now: now))
+        #expect(limits.fiveHour?.used == 15)
+        #expect(limits.fiveHour?.resetsAt == nil)
+        #expect(limits.sevenDay?.used == 54)
+        #expect(limits.sevenDay?.resetsAt != nil)
+    }
+
     @Test("Parses Codex app-server JSON-RPC reply")
     func parseCodexAppServer() throws {
         let now: TimeInterval = 1_796_410_800
