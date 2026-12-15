@@ -24,6 +24,21 @@ public enum QuotaParsers {
         public var windows: [QuotaWindow] {
             [fiveHour, sevenDay].compactMap { $0 }
         }
+
+        /// Takes each missing reset time from `other` (the status line's epoch) while that reset is still ahead.
+        public func fillingMissingResets(from other: ClaudeLimits?, now: TimeInterval) -> ClaudeLimits {
+            guard let other else { return self }
+            var filled = self
+            filled.fiveHour = Self.window(fiveHour, resetFrom: other.fiveHour, now: now)
+            filled.sevenDay = Self.window(sevenDay, resetFrom: other.sevenDay, now: now)
+            return filled
+        }
+
+        private static func window(_ window: QuotaWindow?, resetFrom donor: QuotaWindow?, now: TimeInterval) -> QuotaWindow? {
+            guard let window, window.resetsAt == nil,
+                  let donor, !donor.rolled, let reset = donor.resetsAt, reset > now else { return window }
+            return QuotaWindow(used: window.used, lengthHours: window.lengthHours, resetsAt: reset)
+        }
     }
 
     public static func parseClaudeStatusJSON(_ data: Data, now: TimeInterval) -> ClaudeLimits? {
@@ -59,8 +74,9 @@ public enum QuotaParsers {
     ///   Current session: 21% used · resets Dec 5 at 2:59am (America/New_York)
     ///   Current week (all models): 81% used · resets Dec 5 at 12:59am (America/New_York)
     ///   Current week (sonnet): 18% used · resets Dec 5 at 12:59am (America/New_York)
+    ///   Current week (all models): 1% used · day 3 of 7 · resets Dec 19 at 11pm (America/New_York)
     public static func parseClaudeUsageOutput(_ text: String, now: TimeInterval) -> ClaudeLimits? {
-        let pattern = #"(?m)^Current (session|week \([^)]*\)): (\d+)% used(?: · resets (.+?) \((.+?)\))?"#
+        let pattern = #"(?m)^Current (session|week \([^)]*\)): (\d+)% used(?:[^\n]*? · resets (.+?) \((.+?)\))?"#
         guard let regex = try? NSRegularExpression(pattern: pattern) else { return nil }
         let nsText = text as NSString
         let matches = regex.matches(in: text, range: NSRange(location: 0, length: nsText.length))
