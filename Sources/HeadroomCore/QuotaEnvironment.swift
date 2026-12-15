@@ -653,7 +653,8 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         let liveURL = statusCacheDir.appendingPathComponent("\(cacheKey).live.json")
         let failedURL = statusCacheDir.appendingPathComponent("\(cacheKey).live.failed")
 
-        var best = readClaudeFile(statusURL, now: now)
+        let status = readClaudeFile(statusURL, now: now)
+        var best = status
         if let saved = readClaudeFile(liveURL, now: now) {
             if best == nil || saved.age <= (best?.age ?? .infinity) {
                 best = saved
@@ -663,7 +664,8 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
         let needsLive = allowLive && (forceLive || (best == nil) || ((best?.age ?? .infinity) > staleAfter))
         let failedRecently = !forceLive && fileAge(failedURL, now: now) < Self.liveFailureBackoffSeconds
         if needsLive && !failedRecently {
-            if let liveLimits = runClaudeLiveUsage(seatID: seatID, dirURL: dirURL, binaryOverride: binaryOverride, now: now) {
+            if let parsed = runClaudeLiveUsage(seatID: seatID, dirURL: dirURL, binaryOverride: binaryOverride, now: now) {
+                let liveLimits = parsed.fillingMissingResets(from: status?.limits, now: now)
                 saveClaudeLiveJSON(liveLimits, to: liveURL)
                 removeFile(failedURL)
                 best = (liveLimits, 0)
@@ -672,7 +674,7 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
             }
         }
 
-        guard let best else {
+        guard let picked = best else {
             return SeatReading(
                 id: seatID,
                 vendor: .claude,
@@ -684,15 +686,16 @@ public struct NativeQuotaEnvironment: QuotaEnvironment {
                 command: defaultCmd
             )
         }
+        let limits = picked.limits.fillingMissingResets(from: status?.limits, now: now)
         return SeatReading(
             id: seatID,
             vendor: .claude,
             name: displayName,
             subtitle: resolvedSubtitle,
-            windows: best.limits.windows,
-            extraLabel: best.limits.extraLabel,
-            extraQuota: best.limits.extraQuota,
-            ageSeconds: best.age,
+            windows: limits.windows,
+            extraLabel: limits.extraLabel,
+            extraQuota: limits.extraQuota,
+            ageSeconds: picked.age,
             command: defaultCmd
         )
     }

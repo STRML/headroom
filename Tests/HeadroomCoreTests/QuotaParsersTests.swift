@@ -50,6 +50,39 @@ struct QuotaParsersTests {
         #expect(limits.sevenDay?.resetsAt != nil)
     }
 
+    @Test("Keeps the reset time when /usage puts a pace segment before it")
+    func parseClaudeUsageTextWithPaceSegment() throws {
+        let now: TimeInterval = 1_797_353_514 // Dec 15 2026 11:51 America/New_York
+        let text = """
+        You are currently using your subscription to power your Claude Code usage
+
+        Current week (all models): 1% used · day 3 of 7 · resets Dec 19 at 11pm (America/New_York)
+        Current week (Fable): 2% used · resets Dec 19 at 11pm (America/New_York)
+        """
+        let limits = try #require(QuotaParsers.parseClaudeUsageOutput(text, now: now))
+        #expect(limits.fiveHour == nil)
+        #expect(limits.sevenDay?.used == 1)
+        #expect(limits.sevenDay?.resetsAt == 1_797_739_200)
+        #expect(limits.extraLabel == "Fable 2%")
+    }
+
+    @Test("A live reading with no reset takes the status line's reset while it is still ahead")
+    func fillsMissingResetFromStatusLine() {
+        let now: TimeInterval = 1_797_353_514
+        let live = QuotaParsers.ClaudeLimits(
+            fiveHour: QuotaWindow(used: 30, lengthHours: 5, resetsAt: nil),
+            sevenDay: QuotaWindow(used: 1, lengthHours: 168, resetsAt: nil)
+        )
+        let status = QuotaParsers.ClaudeLimits(
+            fiveHour: QuotaWindow.normalized(used: 80, lengthHours: 5, resetsAt: now - 60, now: now),
+            sevenDay: QuotaWindow(used: 0, lengthHours: 168, resetsAt: 1_797_739_200)
+        )
+        let filled = live.fillingMissingResets(from: status, now: now)
+        #expect(filled.sevenDay == QuotaWindow(used: 1, lengthHours: 168, resetsAt: 1_797_739_200))
+        #expect(filled.fiveHour?.resetsAt == nil)
+        #expect(filled.fiveHour?.used == 30)
+    }
+
     @Test("Parses Codex app-server JSON-RPC reply")
     func parseCodexAppServer() throws {
         let now: TimeInterval = 1_796_410_800
