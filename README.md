@@ -1,3 +1,8 @@
+> [!NOTE]
+> **Moved to [`STRML/thebees`](https://github.com/STRML/thebees/tree/main/apps/headroom-mac).**
+>
+> Headroom now lives at `apps/headroom-mac/` inside `STRML/thebees` as a display-only client backed by `thebees headroom --cloud-only --json`, so quota reading, scoring, reserve policy, and caching stay in one place. This repository is archived and read-only.
+
 <div align="center">
 
 <img src="docs/icon.png" width="128" alt="Headroom icon">
